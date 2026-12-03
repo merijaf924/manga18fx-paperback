@@ -637,13 +637,13 @@ var _Sources = (() => {
       "use strict";
       Object.defineProperty(exports, "__esModule", { value: true });
       exports.HomeSectionType = void 0;
-      var HomeSectionType;
-      (function(HomeSectionType2) {
-        HomeSectionType2["singleRowNormal"] = "singleRowNormal";
-        HomeSectionType2["singleRowLarge"] = "singleRowLarge";
-        HomeSectionType2["doubleRow"] = "doubleRow";
-        HomeSectionType2["featured"] = "featured";
-      })(HomeSectionType = exports.HomeSectionType || (exports.HomeSectionType = {}));
+      var HomeSectionType2;
+      (function(HomeSectionType3) {
+        HomeSectionType3["singleRowNormal"] = "singleRowNormal";
+        HomeSectionType3["singleRowLarge"] = "singleRowLarge";
+        HomeSectionType3["doubleRow"] = "doubleRow";
+        HomeSectionType3["featured"] = "featured";
+      })(HomeSectionType2 = exports.HomeSectionType || (exports.HomeSectionType = {}));
     }
   });
 
@@ -15910,24 +15910,23 @@ var _Sources = (() => {
 
   // src/Manga18FX/Manga18FX.ts
   var Manga18FXInfo = {
-    version: "1.0.0",
+    version: "1.0.1",
     name: "Manga18FX",
     description: "Extension that pulls manga from manga18fx.com.",
     author: "YourName",
-    authorWebsite: "https://github.com/YourName",
+    authorWebsite: "https://github.com/merijaf924",
     icon: "icon.png",
     contentRating: import_types2.ContentRating.ADULT,
     websiteBaseURL: `${Configuration.baseUrl}/`,
     intents: import_types2.SourceIntents.MANGA_CHAPTERS | import_types2.SourceIntents.HOMEPAGE_SECTIONS | import_types2.SourceIntents.CLOUDFLARE_BYPASS_REQUIRED,
     sourceTags: []
   };
-  var Manga18FX = class {
+  var Manga18FX = class extends Configuration {
     constructor() {
-      this.requestManager = getSourceRequestManager(
-        Configuration.baseUrl
-      );
-      this.parser = new Manga18FXParser();
+      super();
       this.stateManager = App.createSourceStateManager();
+      this.parser = new Manga18FXParser();
+      this.requestManager = getSourceRequestManager(Configuration.baseUrl);
     }
     mangaUrl(mangaId) {
       return `${Configuration.baseUrl}/${Configuration.directoryPath}/${mangaId}`;
@@ -16019,29 +16018,29 @@ var _Sources = (() => {
         }
       ];
       const promises = [];
-      for (const section of sections) {
-        const homeSection = App.createHomeSection({
-          id: section.id,
-          title: section.title,
+      for (const sectionData of sections) {
+        const section = App.createHomeSection({
+          id: sectionData.id,
+          title: sectionData.title,
           containsMoreItems: false,
-          type: "singleRowNormal"
+          type: import_types2.HomeSectionType.singleRowNormal
         });
-        sectionCallback(homeSection);
+        sectionCallback(section);
         promises.push(
           this.requestManager.schedule(
             App.createRequest({
-              url: section.url,
+              url: sectionData.url,
               method: "GET"
             }),
             1
           ).then((response) => {
             this.checkResponseError(response);
             const $2 = load(response.data);
-            homeSection.items = this.parser.parseCards($2);
-            sectionCallback(homeSection);
+            section.items = this.parser.parseCards($2);
+            sectionCallback(section);
           }).catch((error) => {
             console.error(
-              `Failed to load section ${section.id}:`,
+              `Failed to load section ${sectionData.id}:`,
               error
             );
           })
@@ -16049,7 +16048,7 @@ var _Sources = (() => {
       }
       await Promise.allSettled(promises);
     }
-    async getViewMoreItems(homepageSectionId) {
+    async getViewMoreItems(homepageSectionId, _metadata) {
       if (homepageSectionId === "hot_manga") {
         const request = App.createRequest({
           url: `${Configuration.baseUrl}/hot-manga`,
@@ -16062,13 +16061,20 @@ var _Sources = (() => {
           results: this.parser.parseCards($2)
         });
       }
+      if (homepageSectionId === "latest_updates") {
+        const request = App.createRequest({
+          url: `${Configuration.baseUrl}/`,
+          method: "GET"
+        });
+        const response = await this.requestManager.schedule(request, 1);
+        this.checkResponseError(response);
+        const $2 = load(response.data);
+        return App.createPagedResults({
+          results: this.parser.parseCards($2)
+        });
+      }
       throw new Error(`Invalid homepageSectionId: ${homepageSectionId}`);
     }
-    /**
-     * Cloudflare bypass support. The site currently does not appear to
-     * sit behind a challenge, but this makes the cloud icon work if it
-     * ever starts doing so.
-     */
     async getCloudflareBypassRequestAsync() {
       this.requestManager?.cookieStore?.getAllCookies().forEach((cookie) => {
         this.requestManager?.cookieStore?.removeCookie(cookie);

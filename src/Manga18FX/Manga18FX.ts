@@ -12,17 +12,16 @@ import {
     SourceInfo,
     SourceIntents,
     SourceManga,
+    Tag,
     TagSection
 } from '@paperback/types'
-
-import * as cheerio from 'cheerio'
 
 import { getSourceRequestManager } from './components/SourceRequestManager'
 
 const BASE = 'https://manga18fx.com'
 
 export const Manga18FXInfo: SourceInfo = {
-    version: '1.0.3',
+    version: '1.0.4',
     name: 'Manga18FX',
     description: 'Extension that pulls manga from manga18fx.com.',
     author: 'YourName',
@@ -39,7 +38,34 @@ export class Manga18FX {
     requestManager: RequestManager = getSourceRequestManager(BASE)
     stateManager = App.createSourceStateManager()
 
-    // ---------- helpers (inlined, no external imports) ----------
+    // ---------- tiny HTML helpers (no cheerio, no html-entities) ----------
+
+    decodeEntities(input: string): string {
+        return input
+            .replace(/&#x([0-9a-f]+);/gi, (_m, h: string) =>
+                String.fromCharCode(parseInt(h, 16))
+            )
+            .replace(/&#(\d+);/g, (_m, d: string) =>
+                String.fromCharCode(parseInt(d, 10))
+            )
+            .replace(/&quot;/g, '"')
+            .replace(/&apos;/g, "'")
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&amp;/g, '&')
+            .trim()
+    }
+
+    stripTags(input: string): string {
+        return this.decodeEntities(
+            input.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
+        )
+    }
+
+    getAttr(tag: string, name: string): string {
+        const m = tag.match(new RegExp(name + '\\s*=\\s*"([^"]*)"', 'i'))
+        return m?.[1] ?? ''
+    }
 
     slugFromHref(href: string): string {
         if (!href || typeof href !== 'string') {
@@ -53,70 +79,74 @@ export class Manga18FX {
         return ''
     }
 
-    imageSrc(el: cheerio.Cheerio<cheerio.Element>): string {
-        const src =
-            el.attr('data-src') ??
-            el.attr('data-lazy-src') ??
-            el.attr('data-cfsrc') ??
-            el.attr('src') ??
-            ''
-        if (!src || src.includes('search-loading')) {
-            return ''
-        }
-        if (src.startsWith('http')) {
-            return encodeURI(src.trim())
-        }
-        if (src.startsWith('//')) {
-            return encodeURI(`https:${src.trim()}`)
-        }
-        return encodeURI(`${BASE}${src}`)
-    }
+    // ---------- card parsing (works on home / hot / genre / search pages) ----------
 
-    parseCards($: cheerio.CheerioAPI): PartialSourceManga[] {
+    parseCards(html: string): PartialSourceManga[] {
         const images: Record<string, string> = {}
         const titles: Record<string, string> = {}
         const subtitles: Record<string, string> = {}
 
-        for (const img of $('img').toArray()) {
-            const slug = this.slugFromHref(
-                $(img).closest('a[href*="/manga/"]').attr('href') ?? ''
-            )
-            const src = this.imageSrc($(img))
-            if (slug && src && !images[slug]) {
-                images[slug] = src
-            }
-        }
+        const anchors = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) ?? []
+        for (const block of anchors) {
+            const openEnd = block.indexOf('>')
+            const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block
+            const href = this.getAttr(openTag, 'href')
+            const inner = block
+                .replace(/^<a\b[^>]*>/i, '')
+                .replace(/<\/a>$/i, '')
 
-        for (const anchor of $('a[href*="/manga/"]').toArray()) {
-            const slug = this.slugFromHref($(anchor).attr('href') ?? '')
+            // Chapter links -> subtitles ("/manga/<slug>/chapter-N")
+            if (href.includes('/chapter-')) {
+                const parts = href
+                    .split('?')[0]
+                    .replace(/\/$/, '')
+                    .split('/')
+                    .filter((x) => x.length > 0)
+                const slug =
+                    parts.length >= 3 && parts[0] === 'manga'
+                        ? parts[1] ?? ''
+                        : ''
+                const label = this.stripTags(inner)
+                if (slug && !subtitles[slug] && label) {
+                    subtitles[slug] = label
+                }
+                continue
+            }
+
+            // Manga card links -> titles + covers
+            const slug = this.slugFromHref(href)
             if (!slug || titles[slug]) {
                 continue
             }
-            const candidate =
-                ($(anchor).attr('title') ?? '').trim() ||
-                $(anchor).text().trim()
+            let title = this.getAttr(openTag, 'title')
+            if (!title) {
+                title = this.stripTags(inner)
+            }
             if (
-                !candidate ||
-                candidate.length < 2 ||
-                candidate.toLowerCase().startsWith('read ') ||
-                candidate === '18+' ||
-                candidate.toLowerCase() === 'manga'
+                !title ||
+                title.length < 2 ||
+                title.toLowerCase().startsWith('read ') ||
+                title === '18+'
             ) {
                 continue
             }
-            titles[slug] = candidate
-        }
+            titles[slug] = title
 
-        for (const anchor of $('a[href*="/chapter-"]').toArray()) {
-            const parts = (($(anchor).attr('href') ?? '').split('?')[0] ?? '')
-                .replace(/\/$/, '')
-                .split('/')
-                .filter((x) => x.length > 0)
-            const slug =
-                parts.length >= 3 && parts[0] === 'manga' ? parts[1] ?? '' : ''
-            const label = $(anchor).text().trim()
-            if (slug && !subtitles[slug] && label) {
-                subtitles[slug] = label
+            const imgTag = inner.match(/<img\b[^>]*>/i)?.[0]
+            if (imgTag) {
+                const src =
+                    this.getAttr(imgTag, 'data-src') ||
+                    this.getAttr(imgTag, 'data-lazy-src') ||
+                    this.getAttr(imgTag, 'src')
+                if (src && !src.includes('search-loading')) {
+                    let full = src
+                    if (full.startsWith('//')) {
+                        full = 'https:' + full
+                    } else if (!full.startsWith('http')) {
+                        full = BASE + full
+                    }
+                    images[slug] = encodeURI(this.decodeEntities(full))
+                }
             }
         }
 
@@ -145,48 +175,99 @@ export class Manga18FX {
 
     async getMangaDetails(mangaId: string): Promise<SourceManga> {
         const response = await this.requestManager.schedule(
-            App.createRequest({ url: `${BASE}/manga/${mangaId}`, method: 'GET' }),
+            App.createRequest({
+                url: `${BASE}/manga/${mangaId}`,
+                method: 'GET'
+            }),
             1
         )
         this.checkResponseError(response)
-        const $ = cheerio.load(response.data as string)
+        const html = response.data as string
 
-        const title = $('h1').first().text().trim() || mangaId
-        const author = $('div.author-content a')
-            .toArray()
-            .map((el) => $(el).text().trim())
+        const title =
+            this.stripTags(
+                html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? ''
+            ) || mangaId
+
+        const author = (html.match(/<a\b[^>]*\/manga-author\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi) ?? [])
+            .map((block) =>
+                this.stripTags(
+                    block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
+                )
+            )
+            .filter((x) => x.length > 0)
             .join(', ')
-        const artist = $('a[href*="manga-artist"]')
-            .toArray()
-            .map((el) => $(el).text().trim())
+
+        const artist = (html.match(/<a\b[^>]*\/manga-artist\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi) ?? [])
+            .map((block) =>
+                this.stripTags(
+                    block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
+                )
+            )
+            .filter((x) => x.length > 0)
             .join(', ')
-        const tags: TagSection[] = [
-            App.createTagSection({
-                id: '0',
-                label: 'genres',
-                tags: $('div.genres-content a')
-                    .toArray()
-                    .map((el) => {
-                        const label = $(el).text().trim()
-                        const id = (($(el).attr('href') ?? '').split('/').pop() ?? '')
-                        return label && id ? App.createTag({ id, label }) : null
-                    })
-                    .filter((x): x is ReturnType<typeof App.createTag> => x !== null)
-            })
-        ]
-        let desc = ''
-        const summaryHeading = $('h2.manga-panel-title')
-            .toArray()
-            .find((el) => $(el).text().toLowerCase().includes('summary'))
-        if (summaryHeading) {
-            desc = $(summaryHeading)
-                .parent()
-                .find('p')
-                .toArray()
-                .map((el) => $(el).text().trim())
-                .join('\n')
+
+        const genreBlock =
+            html.match(
+                /<div[^>]*class="[^"]*genres-content[^"]*"[\s\S]*?<\/div>/i
+            )?.[0] ?? ''
+        const tags: Tag[] = []
+        const seenGenres = new Set<string>()
+        for (const block of genreBlock.match(
+            /<a\b[^>]*>[\s\S]*?<\/a>/gi
+        ) ?? []) {
+            const openEnd = block.indexOf('>')
+            const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block
+            const id = (this.getAttr(openTag, 'href') ?? '')
+                .replace(/\/$/, '')
+                .split('/')
+                .pop() ?? ''
+            const label = this.stripTags(
+                block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
+            )
+            if (id && label && !seenGenres.has(id)) {
+                seenGenres.add(id)
+                tags.push(App.createTag({ id, label }))
+            }
         }
-        const image = this.imageSrc($('img.img-loading').first())
+
+        let desc = this.stripTags(
+            html.match(/Summary\s*<\/h2>\s*<p[^>]*>([\s\S]*?)<\/p>/i)?.[1] ??
+                ''
+        )
+        if (!desc || desc.length < 20) {
+            for (const p of html.match(/<p[^>]*>[\s\S]*?<\/p>/gi) ?? []) {
+                const text = this.stripTags(
+                    p.replace(/^<p[^>]*>/i, '').replace(/<\/p>$/i, '')
+                )
+                if (text.length > 80) {
+                    desc = text
+                    break
+                }
+            }
+        }
+
+        const coverTag =
+            html.match(/<img\b[^>]*class="[^"]*img-loading[^"]*"[^>]*>/i)
+                ?.[0] ?? ''
+        let image = ''
+        if (coverTag) {
+            const src =
+                this.getAttr(coverTag, 'data-src') ||
+                this.getAttr(coverTag, 'src')
+            if (src.startsWith('//')) {
+                image = 'https:' + src
+            } else if (src.startsWith('http')) {
+                image = src
+            } else if (src) {
+                image = BASE + src
+            }
+            image = encodeURI(this.decodeEntities(image))
+        }
+
+        const tagSections: TagSection[] = [
+            App.createTagSection({ id: '0', label: 'genres', tags })
+        ]
 
         return App.createSourceManga({
             id: mangaId,
@@ -196,7 +277,7 @@ export class Manga18FX {
                 status: 'Ongoing',
                 author: author || 'Unknown',
                 artist: artist || 'Unknown',
-                tags,
+                tags: tagSections,
                 desc: desc || 'N/A'
             })
         })
@@ -204,18 +285,26 @@ export class Manga18FX {
 
     async getChapters(mangaId: string): Promise<Chapter[]> {
         const response = await this.requestManager.schedule(
-            App.createRequest({ url: `${BASE}/manga/${mangaId}`, method: 'GET' }),
+            App.createRequest({
+                url: `${BASE}/manga/${mangaId}`,
+                method: 'GET'
+            }),
             1
         )
         this.checkResponseError(response)
-        const $ = cheerio.load(response.data as string)
+        const html = response.data as string
 
         const chapters: Chapter[] = []
         let sortingIndex = 0
-        for (const chapter of $('div#chapterlist li').toArray()) {
-            const link = $('a.chapter-name', chapter)
-            const href = link.attr('href') ?? ''
-            const name = link.text().trim()
+        const anchors = html.match(/<a\b[^>]*\/chapter-[0-9.]+[^>]*>[\s\S]*?<\/a>/gi) ?? []
+        const seenIds = new Set<string>()
+        for (const block of anchors) {
+            const openEnd = block.indexOf('>')
+            const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block
+            const href = this.getAttr(openTag, 'href')
+            const name = this.stripTags(
+                block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
+            )
             if (!href || !name) {
                 continue
             }
@@ -223,6 +312,10 @@ export class Manga18FX {
                 .replace(/^https?:\/\/[^/]+/, '')
                 .split('?')[0]
                 .replace(/\/$/, '')
+            if (!id || seenIds.has(id)) {
+                continue
+            }
+            seenIds.add(id)
             const num = id.match(/chapter-([0-9.]+)/i)?.[1] ?? '0'
 
             chapters.push({
@@ -237,6 +330,7 @@ export class Manga18FX {
             })
             sortingIndex--
         }
+
         if (chapters.length === 0) {
             throw new Error(`Couldn't find any chapters for: ${mangaId}`)
         }
@@ -260,25 +354,27 @@ export class Manga18FX {
             1
         )
         this.checkResponseError(response)
-        const $ = cheerio.load(response.data as string)
+        const html = response.data as string
 
         const pages: string[] = []
-        for (const img of $('div.read-content div.page-break img').toArray()) {
-            const src = this.imageSrc($(img))
-            if (src) {
-                pages.push(src)
+        const imgTags = html.match(/<img\b[^>]*>/gi) ?? []
+        for (const imgTag of imgTags) {
+            const src =
+                this.getAttr(imgTag, 'data-src') ||
+                this.getAttr(imgTag, 'src')
+            if (
+                src &&
+                !src.includes('search-loading') &&
+                (src.includes('.manga18fx.com') || src.includes('/online/'))
+            ) {
+                pages.push(encodeURI(this.decodeEntities(src)))
             }
         }
+
         if (pages.length === 0) {
-            for (const img of $('div.read-content img').toArray()) {
-                const src = this.imageSrc($(img))
-                if (src) {
-                    pages.push(src)
-                }
-            }
-        }
-        if (pages.length === 0) {
-            throw new Error(`Could not parse any pages for chapter: ${chapterId}`)
+            throw new Error(
+                `Could not parse any pages for chapter: ${chapterId}`
+            )
         }
         return App.createChapterDetails({ id: chapterId, mangaId, pages })
     }
@@ -289,18 +385,27 @@ export class Manga18FX {
             1
         )
         this.checkResponseError(response)
-        const $ = cheerio.load(response.data as string)
+        const html = response.data as string
 
+        const tags: Tag[] = []
         const seen = new Set<string>()
-        const tags = []
-        for (const anchor of $('a[href*="/manga-genre/"]').toArray()) {
-            const id = (($(anchor).attr('href') ?? '').replace(/\/$/, '').split('/').pop() ?? '')
-            const label = $(anchor).text().trim()
-            if (!id || !label || label.length < 2 || seen.has(id)) {
-                continue
+        const anchors =
+            html.match(/<a\b[^>]*\/manga-genre\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi) ??
+            []
+        for (const block of anchors) {
+            const openEnd = block.indexOf('>')
+            const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block
+            const id = (this.getAttr(openTag, 'href') ?? '')
+                .replace(/\/$/, '')
+                .split('/')
+                .pop() ?? ''
+            const label = this.stripTags(
+                block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
+            )
+            if (id && label && label.length > 1 && !seen.has(id)) {
+                seen.add(id)
+                tags.push(App.createTag({ id, label }))
             }
-            seen.add(id)
-            tags.push(App.createTag({ id, label }))
         }
         return [App.createTagSection({ id: '0', label: 'genres', tags })]
     }
@@ -315,9 +420,9 @@ export class Manga18FX {
             1
         )
         this.checkResponseError(response)
-        const $ = cheerio.load(response.data as string)
+        const html = response.data as string
 
-        let items = this.parseCards($)
+        let items = this.parseCards(html)
         if (query?.title) {
             const needle = query.title.toLowerCase().trim()
             items = items.filter(
@@ -353,8 +458,9 @@ export class Manga18FX {
                     )
                     .then((response: Response) => {
                         this.checkResponseError(response)
-                        const $ = cheerio.load(response.data as string)
-                        section.items = this.parseCards($)
+                        section.items = this.parseCards(
+                            response.data as string
+                        )
                         sectionCallback(section)
                     })
                     .catch((error: unknown) => {
@@ -371,18 +477,16 @@ export class Manga18FX {
             1
         )
         this.checkResponseError(response)
-        const $ = cheerio.load(response.data as string)
-        return App.createPagedResults({ results: this.parseCards($) })
+        return App.createPagedResults({
+            results: this.parseCards(response.data as string)
+        })
     }
 
     async getCloudflareBypassRequestAsync(): Promise<Request> {
         return App.createRequest({
             url: `${BASE}/`,
             method: 'GET',
-            headers: {
-                referer: `${BASE}/`,
-                origin: BASE
-            }
+            headers: { referer: `${BASE}/`, origin: BASE }
         })
     }
 

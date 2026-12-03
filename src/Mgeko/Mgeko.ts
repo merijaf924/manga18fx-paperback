@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.0.2',
+    version: '1.0.3',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -120,7 +120,7 @@ export class Mgeko {
 
     /**
      * Convert mgeko's relative times ("Added 35 minutes",
-     * "1 hour, 24 minutes", "1 week, 1 day") into seconds ago.
+     * "1 hour, 24 minutes", "1 year, 2 months") into seconds ago.
      */
     relativeTimeToSeconds(text: string): number {
         let seconds = 0
@@ -162,15 +162,8 @@ export class Mgeko {
     // ---------- update cards from /jumbo/manga/ ----------
 
     /**
-     * Layout-tolerant update card parser. We no longer depend on any
-     * specific marker/icon/heading markup. A card is kept when:
-     *  - its anchor points at /manga/<slug>/
-     *  - its text contains an "Added ..." timestamp
-     *    (only the Updates tab cards have these - the Hot/New/Most
-     *    Viewed cards do not, so they are naturally excluded)
-     * Title comes from the anchor's title attribute, falling back to
-     * the longest text run inside the card. Chapter number comes from
-     * any "Chapter N" text. Cover from the first image tag.
+     * Layout-tolerant update card parser: keep cards whose text
+     * contains an "Added ..." timestamp (only update cards have it).
      */
     parseUpdateCards(html: string): PartialSourceManga[] {
         const results: PartialSourceManga[] = []
@@ -214,16 +207,19 @@ export class Mgeko {
             let title = this.getAttr(openTag, 'title')
             if (!title) {
                 const chunks = text.split(/\s*[|·]\s*/)
-                title = chunks.length > 0
-                    ? chunks.reduce((a, b) => (a.length >= b.length ? a : b), '')
-                    : ''
+                title =
+                    chunks.length > 0
+                        ? chunks.reduce((a, b) =>
+                              a.length >= b.length ? a : b
+                          )
+                        : ''
             }
             if (!title || title.length < 2) {
                 continue
             }
 
-            // Chapter number: any "Chapter N(-eng-li)" text or
-            // a /reader/en/...-chapter-N link inside the card
+            // Chapter number: any "Chapter N" text or a
+            // chapter-N-eng-li reader link inside the card
             let num = text.match(/Chapter\s+([0-9][0-9.\-]*)/i)?.[1] ?? ''
             if (!num) {
                 num =
@@ -232,7 +228,6 @@ export class Mgeko {
                     )?.[1] ?? ''
             }
 
-            // Cover: first image inside the card
             const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
             const image = this.imageSrcFromTag(imgTag)
 
@@ -349,15 +344,38 @@ export class Mgeko {
     }
 
     async getChapters(mangaId: string): Promise<Chapter[]> {
-        const response = await this.requestManager.schedule(
-            App.createRequest({
-                url: `${BASE}/manga/${mangaId}/`,
-                method: 'GET'
-            }),
-            1
-        )
-        this.checkResponseError(response)
-        const html = response.data as string
+        // THE FIX: mgeko's manga page only shows the newest ~45
+        // chapters inline. The FULL chapter list (1..416) lives at
+        // /manga/<slug>/all-chapters/ - the "Click Here to Load All
+        // Chapters" page. Fetch that; fall back to the main page
+        // only if the all-chapters page fails.
+        let html = ''
+        try {
+            const allResponse = await this.requestManager.schedule(
+                App.createRequest({
+                    url: `${BASE}/manga/${mangaId}/all-chapters/`,
+                    method: 'GET'
+                }),
+                1
+            )
+            if (allResponse.status === 200) {
+                html = allResponse.data as string
+            }
+        } catch {
+            // fall through to main page below
+        }
+
+        if (!html || !html.includes('chapter-')) {
+            const response = await this.requestManager.schedule(
+                App.createRequest({
+                    url: `${BASE}/manga/${mangaId}/`,
+                    method: 'GET'
+                }),
+                1
+            )
+            this.checkResponseError(response)
+            html = response.data as string
+        }
 
         const chapters: Chapter[] = []
         let sortingIndex = 0

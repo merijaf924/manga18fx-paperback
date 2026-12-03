@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const Manga18FXInfo: SourceInfo = {
-    version: '1.0.8',
+    version: '1.0.9',
     name: 'Manga18FX',
     description: 'Extension that pulls manga from manga18fx.com.',
     author: 'YourName',
@@ -83,6 +83,16 @@ export class Manga18FX {
         return ''
     }
 
+    chapterHrefToId(href: string): string {
+        if (!href || typeof href !== 'string') {
+            return ''
+        }
+        return href
+            .replace(/^https?:\/\/[^/]+/, '')
+            .split('?')[0]
+            .replace(/\/$/, '')
+    }
+
     absoluteImage(src: string): string {
         if (!src) {
             return ''
@@ -116,10 +126,7 @@ export class Manga18FX {
     // ---------- card parsing ----------
 
     parseCards(html: string): PartialSourceManga[] {
-        // The homepage has TWO sections: "HOT MANGA UPDATES" (first in
-        // the HTML) and "LATEST MANGA UPDATES" (second). If the latest
-        // heading exists, throw away everything before it so only the
-        // latest updates are collected.
+        // Only the "LATEST MANGA UPDATES" section - skip HOT section.
         const latestIdx = html
             .toUpperCase()
             .indexOf('LATEST MANGA UPDATES')
@@ -327,6 +334,12 @@ export class Manga18FX {
         this.checkResponseError(response)
         const html = response.data as string
 
+        // Only accept chapter links that belong to THIS manga:
+        // /manga/<this-slug>/chapter-N. Chapter links pointing at any
+        // other manga (like the latest-updates cards rendered on some
+        // manga pages) are ignored.
+        const ownPrefix = `/manga/${mangaId}/chapter-`
+
         const chapters: Chapter[] = []
         let sortingIndex = 0
         const anchors =
@@ -343,26 +356,29 @@ export class Manga18FX {
                 block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
             )
 
-            // Skip the site's "Read First" / "Read Last" buttons -
-            // they are chapter links, but not chapter list entries.
+            // Skip the site's "Read First" / "Read Last" buttons
             if (
                 !name ||
                 /^read\s+(first|last)$/i.test(name.trim())
             ) {
                 continue
             }
-
             if (!href) {
                 continue
             }
-            const id = href
-                .replace(/^https?:\/\/[^/]+/, '')
-                .split('?')[0]
-                .replace(/\/$/, '')
-            if (!id || seenIds.has(id)) {
+
+            const id = this.chapterHrefToId(href)
+
+            // THE FIX: only chapters of THIS manga, not other manga's
+            // chapter links from update cards / recommendations.
+            if (!id || !id.startsWith(ownPrefix)) {
+                continue
+            }
+            if (seenIds.has(id)) {
                 continue
             }
             seenIds.add(id)
+
             const num = id.match(/chapter-([0-9.]+)/i)?.[1] ?? '0'
 
             chapters.push({

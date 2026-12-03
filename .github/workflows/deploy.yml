@@ -1,40 +1,36 @@
 name: Bundle and Publish Sources
-
 on: push
-
-permissions:
-    contents: write
 
 jobs:
     build:
         name: Bundle and Publish Sources
         runs-on: ubuntu-latest
+
         steps:
             - name: Checkout Branch
-              uses: actions/checkout@v4
+              uses: actions/checkout@v4.1.4
 
             - name: Setup Node.js environment
               uses: actions/setup-node@v4
               with:
                   node-version: '20'
 
+            - name: Extract branch name
+              run: echo "branch=$(echo ${GITHUB_REF#refs/heads/})" >> $GITHUB_OUTPUT
+              id: extract_branch
+
             - name: Checkout existing bundles
-              uses: actions/checkout@v4
+              uses: actions/checkout@v4.1.4
               continue-on-error: true
               with:
                   ref: gh-pages
                   path: bundles
 
             - run: npm install
-            - run: npm run bundle -- --folder=main
-
-            - name: Locate bundle output
-              run: |
-                  ls -R bundles 2>/dev/null || true
-                  find . -name "paperback.json" -not -path "./node_modules/*" -not -path "./.git/*" || true
+            - run: npm run bundle -- --folder=${{ steps.extract_branch.outputs.branch }}
 
             - name: Deploy to GitHub Pages
-              uses: JamesIves/github-pages-deploy-action@v4
+              uses: JamesIves/github-pages-deploy-action@v4.6.0
               with:
                   branch: gh-pages
                   folder: bundles

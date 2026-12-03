@@ -19,8 +19,12 @@ jobs:
                   node-version: '20'
             - run: npm install
             - run: npx paperback bundle
+            - name: Show bundle output
+              run: ls -R papers
+            - name: Detect bundle folder
+              run: echo "BUNDLE_DIR=$(ls papers | head -n 1)" >> $GITHUB_ENV
             - name: Deploy to GitHub Pages
               uses: peaceiris/actions-gh-pages@v4
               with:
                   github_token: ${{ secrets.GITHUB_TOKEN }}
-                  publish_dir: ./papers/manga18fx-paperback
+                  publish_dir: ./papers/${{ env.BUNDLE_DIR }}

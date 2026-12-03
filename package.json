@@ -1,0 +1,24 @@
+{
+    "name": "manga18fx-paperback",
+    "version": "0.1.0",
+    "description": "Paperback 0.8 extension for manga18fx.com",
+    "main": "index.js",
+    "scripts": {
+        "bundle": "npx paperback bundle",
+        "serve": "npx paperback serve",
+        "test": "npx paperback test"
+    },
+    "author": "YourName",
+    "license": "MIT",
+    "devDependencies": {
+        "@types/bun": "^1.1.13",
+        "typescript": "^5.4.5"
+    },
+    "dependencies": {
+        "@paperback/toolchain": "0.8.7",
+        "@paperback/types": "^0.8.0-alpha.47",
+        "@sinonjs/text-encoding": "^0.7.3",
+        "cheerio": "^1.0.0-rc.12",
+        "html-entities": "^2.5.2"
+    }
+}

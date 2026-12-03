@@ -721,11 +721,11 @@ var _Sources = (() => {
     }
   });
 
-  // src/MinimalTest/MinimalTest.ts
-  var MinimalTest_exports = {};
-  __export(MinimalTest_exports, {
-    MinimalTest: () => MinimalTest,
-    MinimalTestInfo: () => MinimalTestInfo
+  // src/Mgeko/Mgeko.ts
+  var Mgeko_exports = {};
+  __export(Mgeko_exports, {
+    Mgeko: () => Mgeko,
+    MgekoInfo: () => MgekoInfo
   });
   var import_types = __toESM(require_lib());
 
@@ -760,91 +760,468 @@ var _Sources = (() => {
     return self;
   };
 
-  // src/MinimalTest/MinimalTest.ts
-  var MinimalTestInfo = {
-    version: "1.0.0",
-    name: "MinimalTest",
-    description: "Minimal dispatch test source",
+  // src/Mgeko/Mgeko.ts
+  var BASE = "https://www.mgeko.cc";
+  var MgekoInfo = {
+    version: "1.0.1",
+    name: "Mgeko",
+    description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
     authorWebsite: "https://github.com/merijaf924",
     icon: "icon.png",
     contentRating: import_types.ContentRating.EVERYONE,
-    websiteBaseURL: "https://manga18fx.com/",
+    websiteBaseURL: `${BASE}/jumbo/manga/`,
     intents: import_types.SourceIntents.MANGA_CHAPTERS | import_types.SourceIntents.HOMEPAGE_SECTIONS,
     sourceTags: []
   };
-  var MinimalTest = class {
+  var Mgeko = class {
     constructor() {
-      this.requestManager = getSourceRequestManager(
-        "https://manga18fx.com"
-      );
+      this.requestManager = getSourceRequestManager(BASE);
       this.stateManager = App.createSourceStateManager();
     }
+    // ---------- tiny HTML helpers (no cheerio) ----------
+    decodeEntities(input) {
+      return input.replace(
+        /&#x([0-9a-f]+);/gi,
+        (_m, h) => String.fromCharCode(parseInt(h, 16))
+      ).replace(
+        /&#(\d+);/g,
+        (_m, d) => String.fromCharCode(parseInt(d, 10))
+      ).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim();
+    }
+    stripTags(input) {
+      return this.decodeEntities(
+        input.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")
+      );
+    }
+    getAttr(tag, name) {
+      const m = tag.match(new RegExp(name + '\\s*=\\s*"([^"]*)"', "i"));
+      return m?.[1] ?? "";
+    }
+    slugFromHref(href) {
+      if (!href || typeof href !== "string") {
+        return "";
+      }
+      const clean = href.split("?")[0]?.replace(/\/$/, "") ?? "";
+      const parts = clean.split("/").filter((x) => x.length > 0);
+      if (parts.length === 2 && parts[0] === "manga") {
+        return parts[1] ?? "";
+      }
+      return "";
+    }
+    absoluteImage(src) {
+      if (!src) {
+        return "";
+      }
+      let full = src;
+      if (full.startsWith("//")) {
+        full = "https:" + full;
+      } else if (!full.startsWith("http")) {
+        full = BASE + full;
+      }
+      return encodeURI(this.decodeEntities(full));
+    }
+    imageSrcFromTag(imgTag) {
+      if (!imgTag) {
+        return "";
+      }
+      const src = this.getAttr(imgTag, "data-src") || this.getAttr(imgTag, "data-lazy-src") || this.getAttr(imgTag, "src") || "";
+      if (!src || src.includes("placeholder")) {
+        return "";
+      }
+      return this.absoluteImage(src);
+    }
+    /**
+     * Convert mgeko's relative times ("Added 35 minutes",
+     * "1 hour, 24 minutes", "8 hours, 11 minutes", "1 week, 1 day")
+     * into seconds ago.
+     */
+    relativeTimeToSeconds(text) {
+      let seconds = 0;
+      const hour = 3600;
+      const re = /(\d+)\s*(second|minute|hour|day|week|month|year)s?/gi;
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        const n = Number(m[1]);
+        if (Number.isNaN(n)) {
+          continue;
+        }
+        switch (m[2].toLowerCase()) {
+          case "second":
+            seconds += n;
+            break;
+          case "minute":
+            seconds += n * 60;
+            break;
+          case "hour":
+            seconds += n * hour;
+            break;
+          case "day":
+            seconds += n * 24 * hour;
+            break;
+          case "week":
+            seconds += n * 168 * hour;
+            break;
+          case "month":
+            seconds += n * 730 * hour;
+            break;
+          case "year":
+            seconds += n * 8766 * hour;
+            break;
+        }
+      }
+      return seconds;
+    }
+    // ---------- update cards from /jumbo/manga/ ----------
+    parseUpdateCards(html) {
+      const results = [];
+      const seen = /* @__PURE__ */ new Set();
+      const anchors = html.match(
+        /<a\b[^>]*href="[^"]*\/manga\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? [];
+      for (const block of anchors) {
+        const openEnd = block.indexOf(">");
+        const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
+        const href = this.getAttr(openTag, "href");
+        const slug = this.slugFromHref(href);
+        if (!slug || seen.has(slug)) {
+          continue;
+        }
+        const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
+        if (!inner.includes("_update_")) {
+          continue;
+        }
+        seen.add(slug);
+        const title = this.stripTags(
+          inner.match(/<h4[^>]*>([\s\S]*?)<\/h4>/i)?.[1] ?? ""
+        ) || this.getAttr(openTag, "title");
+        const chapterLabel = this.stripTags(
+          inner.match(/<h5[^>]*>([\s\S]*?)<\/h5>/i)?.[1] ?? ""
+        );
+        const addedText = this.stripTags(
+          inner.match(/Added\s+([^<]*?)</i)?.[1] ?? ""
+        );
+        const secondsAgo = this.relativeTimeToSeconds(addedText);
+        const time = secondsAgo > 0 ? Math.floor(Date.now() / 1e3) - secondsAgo : 0;
+        const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
+        const image = this.imageSrcFromTag(imgTag);
+        if (!title || title.length < 2) {
+          continue;
+        }
+        const chapterPart = chapterLabel.replace(/-eng-li$/i, "");
+        const subtitle = [
+          chapterPart ? "Ch. " + chapterPart : "",
+          time > 0 ? addedText : ""
+        ].filter((x) => x.length > 0).join(" \xB7 ");
+        results.push(
+          App.createPartialSourceManga({
+            mangaId: slug,
+            title,
+            image,
+            subtitle
+          })
+        );
+      }
+      return results;
+    }
+    // ---------- source methods ----------
     async getMangaShareUrl(mangaId) {
-      return `https://manga18fx.com/manga/${mangaId}`;
+      return `${BASE}/manga/${mangaId}/`;
     }
     async getMangaDetails(mangaId) {
+      const response = await this.requestManager.schedule(
+        App.createRequest({
+          url: `${BASE}/manga/${mangaId}/`,
+          method: "GET"
+        }),
+        1
+      );
+      this.checkResponseError(response);
+      const html = response.data;
+      const title = this.stripTags(
+        html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? ""
+      ) || mangaId;
+      const author = this.stripTags(
+        html.match(
+          /Author:\s*<a\b[^>]*>([\s\S]*?)<\/a>/i
+        )?.[1] ?? ""
+      );
+      const tags = [];
+      const seenGenres = /* @__PURE__ */ new Set();
+      for (const block of html.match(
+        /<a\b[^>]*genre_included=[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? []) {
+        const label = this.stripTags(
+          block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
+        );
+        const id = label.toLowerCase();
+        if (label && !seenGenres.has(id)) {
+          seenGenres.add(id);
+          tags.push(App.createTag({ id, label }));
+        }
+      }
+      let desc = this.stripTags(
+        html.match(
+          /The Summary is\s*(?:<\/?[a-z]*[^>]*>\s*)*([\s\S]*?)<\/p>/i
+        )?.[1] ?? ""
+      );
+      if (!desc || desc.length < 20) {
+        for (const p of html.match(/<p[^>]*>[\s\S]*?<\/p>/gi) ?? []) {
+          const text = this.stripTags(p);
+          if (text.length > 80) {
+            desc = text;
+            break;
+          }
+        }
+      }
+      let image = "";
+      for (const imgTag of html.match(
+        /<img\b[^>]*imgsrv[^>]*>/gi
+      ) ?? []) {
+        const src = this.imageSrcFromTag(imgTag);
+        if (src && !src.includes("placeholder")) {
+          image = src;
+          break;
+        }
+      }
+      const rawStatus = this.stripTags(
+        html.match(
+          /(Ongoing|Completed|Hiatus)\s*Status/i
+        )?.[1] ?? "Ongoing"
+      );
+      const status = rawStatus.toLowerCase().startsWith("complet") ? "Completed" : "Ongoing";
+      const tagSections = [
+        App.createTagSection({ id: "0", label: "genres", tags })
+      ];
       return App.createSourceManga({
         id: mangaId,
         mangaInfo: App.createMangaInfo({
-          titles: [mangaId],
-          image: "",
-          status: "Ongoing",
-          author: "Unknown",
+          titles: [title],
+          image,
+          status,
+          author: author || "Unknown",
           artist: "Unknown",
-          tags: [],
-          desc: "Test source"
+          tags: tagSections,
+          desc: desc || "N/A"
         })
       });
     }
-    async getChapters() {
-      return [];
+    async getChapters(mangaId) {
+      const response = await this.requestManager.schedule(
+        App.createRequest({
+          url: `${BASE}/manga/${mangaId}/`,
+          method: "GET"
+        }),
+        1
+      );
+      this.checkResponseError(response);
+      const html = response.data;
+      const chapters = [];
+      let sortingIndex = 0;
+      const seenIds = /* @__PURE__ */ new Set();
+      const anchors = html.match(
+        /<a\b[^>]*\/reader\/en\/[^"]*chapter-[0-9.-]+[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? [];
+      for (const block of anchors) {
+        const openEnd = block.indexOf(">");
+        const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
+        const href = this.getAttr(openTag, "href");
+        const label = this.stripTags(
+          block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
+        );
+        if (!href || !label) {
+          continue;
+        }
+        const firstToken = label.split(/\s+/)[0] ?? "";
+        const numMatch = firstToken.match(/^([0-9][0-9.-]*)-eng-li$/i);
+        const num = numMatch?.[1] ?? "";
+        if (!num) {
+          continue;
+        }
+        const id = href.split("?")[0].replace(/\/$/, "");
+        if (seenIds.has(id)) {
+          continue;
+        }
+        seenIds.add(id);
+        const timeText = label.replace(firstToken, "").trim();
+        const secondsAgo = this.relativeTimeToSeconds(timeText);
+        const time = secondsAgo > 0 ? Math.floor(Date.now() / 1e3) - secondsAgo : 0;
+        chapters.push({
+          id,
+          langCode: "en",
+          chapNum: Number(num) || 0,
+          name: `Chapter ${num}`,
+          time,
+          sortingIndex,
+          volume: 0,
+          group: ""
+        });
+        sortingIndex--;
+      }
+      if (chapters.length === 0) {
+        throw new Error(`Couldn't find any chapters for: ${mangaId}`);
+      }
+      return chapters.map((chapter) => {
+        chapter.sortingIndex += chapters.length;
+        return App.createChapter(chapter);
+      }).reverse();
     }
-    async getChapterDetails() {
-      return App.createChapterDetails({
-        id: "none",
-        mangaId: "none",
-        pages: []
-      });
-    }
-    async getSearchResults() {
-      return App.createPagedResults({ results: [] });
+    async getChapterDetails(mangaId, chapterId) {
+      const url = chapterId.startsWith("http") ? chapterId : `${BASE}${chapterId}/`;
+      const response = await this.requestManager.schedule(
+        App.createRequest({ url, method: "GET" }),
+        1
+      );
+      this.checkResponseError(response);
+      const html = response.data;
+      const pages = [];
+      for (const imgTag of html.match(/<img\b[^>]*>/gi) ?? []) {
+        const src = this.getAttr(imgTag, "data-src") || this.getAttr(imgTag, "src");
+        if (src && (src.includes("imgsrv") || src.includes("fastcdn")) && !src.includes("placeholder") && !src.includes("loading") && !src.includes(".svg")) {
+          pages.push(this.absoluteImage(src));
+        }
+      }
+      if (pages.length === 0) {
+        throw new Error(
+          `Could not parse any pages for chapter: ${chapterId}`
+        );
+      }
+      return App.createChapterDetails({ id: chapterId, mangaId, pages });
     }
     async getSearchTags() {
-      return [];
+      const response = await this.requestManager.schedule(
+        App.createRequest({
+          url: `${BASE}/browse-comics/`,
+          method: "GET"
+        }),
+        1
+      );
+      this.checkResponseError(response);
+      const html = response.data;
+      const tags = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const block of html.match(
+        /<a\b[^>]*genre_included=[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? []) {
+        const label = this.stripTags(
+          block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
+        );
+        const id = label.toLowerCase();
+        if (label && label.length > 1 && !seen.has(id)) {
+          seen.add(id);
+          tags.push(App.createTag({ id, label }));
+        }
+      }
+      return [App.createTagSection({ id: "0", label: "genres", tags })];
+    }
+    async getSearchResults(query) {
+      const search = encodeURIComponent(query?.title ?? "");
+      const response = await this.requestManager.schedule(
+        App.createRequest({
+          url: `${BASE}/browse-comics/?query=${search}`,
+          method: "GET"
+        }),
+        1
+      );
+      this.checkResponseError(response);
+      const html = response.data;
+      const items = this.parseBrowseCards(html);
+      return App.createPagedResults({ results: items });
+    }
+    parseBrowseCards(html) {
+      const results = [];
+      const seen = /* @__PURE__ */ new Set();
+      const anchors = html.match(
+        /<a\b[^>]*href="[^"]*\/manga\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? [];
+      for (const block of anchors) {
+        const openEnd = block.indexOf(">");
+        const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
+        const href = this.getAttr(openTag, "href");
+        const slug = this.slugFromHref(href);
+        if (!slug || seen.has(slug)) {
+          continue;
+        }
+        seen.add(slug);
+        const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
+        const title = this.stripTags(
+          inner.match(/<h[2-6][^>]*>([\s\S]*?)<\/h[2-6]>/i)?.[1] ?? ""
+        ) || this.getAttr(openTag, "title");
+        const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
+        const image = this.imageSrcFromTag(imgTag);
+        if (!title || title.length < 2) {
+          continue;
+        }
+        results.push(
+          App.createPartialSourceManga({
+            mangaId: slug,
+            title,
+            image,
+            subtitle: ""
+          })
+        );
+      }
+      return results;
     }
     async getHomePageSections(sectionCallback) {
       const section = App.createHomeSection({
-        id: "test",
-        title: "Minimal Test Section",
-        containsMoreItems: false,
+        id: "latest_updates",
+        title: "Recently Updated Manga Chapters",
+        containsMoreItems: true,
         type: "singleRowNormal"
       });
       sectionCallback(section);
-      const items = [
-        App.createPartialSourceManga({
-          mangaId: "test-manga-1",
-          title: "Test Manga One",
-          image: "https://manga18fx.com/images/manga18fx.png",
-          subtitle: "Test subtitle"
+      const response = await this.requestManager.schedule(
+        App.createRequest({
+          url: `${BASE}/jumbo/manga/`,
+          method: "GET"
         }),
-        App.createPartialSourceManga({
-          mangaId: "test-manga-2",
-          title: "Test Manga Two",
-          image: "https://manga18fx.com/images/manga18fx.png",
-          subtitle: "Test subtitle"
-        })
-      ];
-      section.items = items;
+        1
+      );
+      this.checkResponseError(response);
+      section.items = this.parseUpdateCards(response.data);
       sectionCallback(section);
+    }
+    /**
+     * The red expand-arrow grid. Pages through
+     * /jumbo/manga/?results=<N*24>&filter=All
+     */
+    async getViewMoreItems(homepageSectionId, metadata) {
+      if (homepageSectionId !== "latest_updates") {
+        throw new Error(
+          `Invalid homepageSectionId: ${homepageSectionId}`
+        );
+      }
+      const page = metadata?.page ?? 1;
+      const url = page === 1 ? `${BASE}/jumbo/manga/` : `${BASE}/jumbo/manga/?results=${(page - 1) * 24}&filter=All`;
+      const response = await this.requestManager.schedule(
+        App.createRequest({ url, method: "GET" }),
+        1
+      );
+      this.checkResponseError(response);
+      const items = this.parseUpdateCards(response.data);
+      const nextMetadata = items.length > 0 ? { page: page + 1 } : void 0;
+      return App.createPagedResults({
+        results: items,
+        metadata: nextMetadata
+      });
     }
     async getCloudflareBypassRequestAsync() {
       return App.createRequest({
-        url: "https://manga18fx.com/",
-        method: "GET"
+        url: `${BASE}/jumbo/manga/`,
+        method: "GET",
+        headers: { referer: `${BASE}/`, origin: BASE }
       });
     }
+    async getCloudflareBypassRequest() {
+      return this.getCloudflareBypassRequestAsync();
+    }
+    checkResponseError(response) {
+      if (response.status === 404) {
+        throw new Error(`Page not found: ${response.request.url}`);
+      }
+    }
   };
-  return __toCommonJS(MinimalTest_exports);
+  return __toCommonJS(Mgeko_exports);
 })();
 this.Sources = _Sources; if (typeof exports === 'object' && typeof module !== 'undefined') {module.exports.Sources = this.Sources;}

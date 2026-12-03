@@ -763,7 +763,7 @@ var _Sources = (() => {
   // src/Manga18FX/Manga18FX.ts
   var BASE = "https://manga18fx.com";
   var Manga18FXInfo = {
-    version: "1.0.6",
+    version: "1.0.7",
     name: "Manga18FX",
     description: "Extension that pulls manga from manga18fx.com.",
     author: "YourName",
@@ -833,6 +833,10 @@ var _Sources = (() => {
     }
     // ---------- card parsing ----------
     parseCards(html) {
+      const latestIdx = html.toUpperCase().indexOf("LATEST MANGA UPDATES");
+      if (latestIdx >= 0) {
+        html = html.slice(latestIdx);
+      }
       const images = {};
       const titles = {};
       const subtitles = {};

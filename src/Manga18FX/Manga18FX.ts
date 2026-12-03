@@ -3,6 +3,7 @@ import {
     ChapterDetails,
     ContentRating,
     HomeSection,
+    HomeSectionType,
     PagedResults,
     PartialSourceManga,
     Request,
@@ -19,15 +20,15 @@ import * as cheerio from 'cheerio'
 
 import { Manga18FXParser } from './Manga18FXParser'
 import { Configuration } from './components/Configuration'
-import { Source, Metadata } from './components/Types'
+import { Metadata, Source } from './components/Types'
 import { getSourceRequestManager } from './components/SourceRequestManager'
 
 export const Manga18FXInfo: SourceInfo = {
-    version: '1.0.0',
+    version: '1.0.1',
     name: 'Manga18FX',
     description: 'Extension that pulls manga from manga18fx.com.',
     author: 'YourName',
-    authorWebsite: 'https://github.com/YourName',
+    authorWebsite: 'https://github.com/merijaf924',
     icon: 'icon.png',
     contentRating: ContentRating.ADULT,
     websiteBaseURL: `${Configuration.baseUrl}/`,
@@ -38,12 +39,15 @@ export const Manga18FXInfo: SourceInfo = {
     sourceTags: []
 }
 
-export class Manga18FX implements Source {
-    requestManager: RequestManager = getSourceRequestManager(
-        Configuration.baseUrl
-    )
-    parser = new Manga18FXParser()
+export class Manga18FX extends Configuration implements Source {
+    requestManager: RequestManager
     stateManager = App.createSourceStateManager()
+    parser = new Manga18FXParser()
+
+    constructor() {
+        super()
+        this.requestManager = getSourceRequestManager(Configuration.baseUrl)
+    }
 
     mangaUrl(mangaId: string): string {
         return `${Configuration.baseUrl}/${Configuration.directoryPath}/${mangaId}`
@@ -122,8 +126,6 @@ export class Manga18FX implements Source {
         const genre = genreTag?.id.replace('genres:', '')
 
         if (query?.title) {
-            // The site's server-rendered search is unreliable, so we walk
-            // the paginated listings and filter by title ourselves.
             const search = encodeURIComponent(query.title)
             url =
                 page === 1
@@ -145,7 +147,6 @@ export class Manga18FX implements Source {
 
         let items: PartialSourceManga[] = this.parser.parseCards($)
 
-        // Client-side title filtering
         if (query?.title) {
             const needle = query.title.toLowerCase().trim()
             items = items.filter(
@@ -165,7 +166,7 @@ export class Manga18FX implements Source {
     async getHomePageSections(
         sectionCallback: (section: HomeSection) => void
     ): Promise<void> {
-        const sections = [
+        const sections: { id: string; title: string; url: string }[] = [
             {
                 id: 'latest_updates',
                 title: 'Latest Manga Updates',
@@ -179,20 +180,20 @@ export class Manga18FX implements Source {
         ]
 
         const promises: Promise<void>[] = []
-        for (const section of sections) {
-            const homeSection = App.createHomeSection({
-                id: section.id,
-                title: section.title,
+        for (const sectionData of sections) {
+            const section = App.createHomeSection({
+                id: sectionData.id,
+                title: sectionData.title,
                 containsMoreItems: false,
-                type: 'singleRowNormal'
+                type: HomeSectionType.singleRowNormal
             })
-            sectionCallback(homeSection)
+            sectionCallback(section)
 
             promises.push(
                 this.requestManager
                     .schedule(
                         App.createRequest({
-                            url: section.url,
+                            url: sectionData.url,
                             method: 'GET'
                         }),
                         1
@@ -200,12 +201,12 @@ export class Manga18FX implements Source {
                     .then((response: Response) => {
                         this.checkResponseError(response)
                         const $ = cheerio.load(response.data as string)
-                        homeSection.items = this.parser.parseCards($)
-                        sectionCallback(homeSection)
+                        section.items = this.parser.parseCards($)
+                        sectionCallback(section)
                     })
-                    .catch((error) => {
+                    .catch((error: unknown) => {
                         console.error(
-                            `Failed to load section ${section.id}:`,
+                            `Failed to load section ${sectionData.id}:`,
                             error
                         )
                     })
@@ -216,7 +217,8 @@ export class Manga18FX implements Source {
     }
 
     async getViewMoreItems(
-        homepageSectionId: string
+        homepageSectionId: string,
+        _metadata?: Metadata
     ): Promise<PagedResults> {
         if (homepageSectionId === 'hot_manga') {
             const request = App.createRequest({
@@ -231,14 +233,22 @@ export class Manga18FX implements Source {
             })
         }
 
+        if (homepageSectionId === 'latest_updates') {
+            const request = App.createRequest({
+                url: `${Configuration.baseUrl}/`,
+                method: 'GET'
+            })
+            const response = await this.requestManager.schedule(request, 1)
+            this.checkResponseError(response)
+            const $ = cheerio.load(response.data as string)
+            return App.createPagedResults({
+                results: this.parser.parseCards($)
+            })
+        }
+
         throw new Error(`Invalid homepageSectionId: ${homepageSectionId}`)
     }
 
-    /**
-     * Cloudflare bypass support. The site currently does not appear to
-     * sit behind a challenge, but this makes the cloud icon work if it
-     * ever starts doing so.
-     */
     async getCloudflareBypassRequestAsync(): Promise<Request> {
         this.requestManager?.cookieStore?.getAllCookies().forEach((cookie) => {
             this.requestManager?.cookieStore?.removeCookie(cookie)

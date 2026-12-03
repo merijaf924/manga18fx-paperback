@@ -763,7 +763,7 @@ var _Sources = (() => {
   // src/Mgeko/Mgeko.ts
   var BASE = "https://www.mgeko.cc";
   var MgekoInfo = {
-    version: "1.0.1",
+    version: "1.0.2",
     name: "Mgeko",
     description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
@@ -825,16 +825,15 @@ var _Sources = (() => {
       if (!imgTag) {
         return "";
       }
-      const src = this.getAttr(imgTag, "data-src") || this.getAttr(imgTag, "data-lazy-src") || this.getAttr(imgTag, "src") || "";
-      if (!src || src.includes("placeholder")) {
+      const src = this.getAttr(imgTag, "data-src") || this.getAttr(imgTag, "data-lazy-src") || this.getAttr(imgTag, "data-original") || this.getAttr(imgTag, "src") || this.getAttr(imgTag, "srcset").split(" ")[0] || "";
+      if (!src || src.includes("placeholder") || src.includes("loading") || src.includes(".svg")) {
         return "";
       }
       return this.absoluteImage(src);
     }
     /**
      * Convert mgeko's relative times ("Added 35 minutes",
-     * "1 hour, 24 minutes", "8 hours, 11 minutes", "1 week, 1 day")
-     * into seconds ago.
+     * "1 hour, 24 minutes", "1 week, 1 day") into seconds ago.
      */
     relativeTimeToSeconds(text) {
       let seconds = 0;
@@ -873,6 +872,17 @@ var _Sources = (() => {
       return seconds;
     }
     // ---------- update cards from /jumbo/manga/ ----------
+    /**
+     * Layout-tolerant update card parser. We no longer depend on any
+     * specific marker/icon/heading markup. A card is kept when:
+     *  - its anchor points at /manga/<slug>/
+     *  - its text contains an "Added ..." timestamp
+     *    (only the Updates tab cards have these - the Hot/New/Most
+     *    Viewed cards do not, so they are naturally excluded)
+     * Title comes from the anchor's title attribute, falling back to
+     * the longest text run inside the card. Chapter number comes from
+     * any "Chapter N" text. Cover from the first image tag.
+     */
     parseUpdateCards(html) {
       const results = [];
       const seen = /* @__PURE__ */ new Set();
@@ -888,30 +898,34 @@ var _Sources = (() => {
           continue;
         }
         const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
-        if (!inner.includes("_update_")) {
+        const text = this.stripTags(inner);
+        const addedMatch = text.match(/Added\s+([\d\s,]+?)(?:\s|$)/i);
+        if (!addedMatch) {
           continue;
         }
         seen.add(slug);
-        const title = this.stripTags(
-          inner.match(/<h4[^>]*>([\s\S]*?)<\/h4>/i)?.[1] ?? ""
-        ) || this.getAttr(openTag, "title");
-        const chapterLabel = this.stripTags(
-          inner.match(/<h5[^>]*>([\s\S]*?)<\/h5>/i)?.[1] ?? ""
-        );
-        const addedText = this.stripTags(
-          inner.match(/Added\s+([^<]*?)</i)?.[1] ?? ""
-        );
+        const addedText = addedMatch[1]?.trim() ?? "";
         const secondsAgo = this.relativeTimeToSeconds(addedText);
         const time = secondsAgo > 0 ? Math.floor(Date.now() / 1e3) - secondsAgo : 0;
-        const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
-        const image = this.imageSrcFromTag(imgTag);
+        let title = this.getAttr(openTag, "title");
+        if (!title) {
+          const chunks = text.split(/\s*[|·]\s*/);
+          title = chunks.length > 0 ? chunks.reduce((a, b) => a.length >= b.length ? a : b, "") : "";
+        }
         if (!title || title.length < 2) {
           continue;
         }
-        const chapterPart = chapterLabel.replace(/-eng-li$/i, "");
+        let num = text.match(/Chapter\s+([0-9][0-9.\-]*)/i)?.[1] ?? "";
+        if (!num) {
+          num = inner.match(
+            /chapter-([0-9][0-9.\-]*)-eng-li/i
+          )?.[1] ?? "";
+        }
+        const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
+        const image = this.imageSrcFromTag(imgTag);
         const subtitle = [
-          chapterPart ? "Ch. " + chapterPart : "",
-          time > 0 ? addedText : ""
+          num ? "Ch. " + num : "",
+          addedText ? "Added " + addedText : ""
         ].filter((x) => x.length > 0).join(" \xB7 ");
         results.push(
           App.createPartialSourceManga({
@@ -942,9 +956,7 @@ var _Sources = (() => {
         html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? ""
       ) || mangaId;
       const author = this.stripTags(
-        html.match(
-          /Author:\s*<a\b[^>]*>([\s\S]*?)<\/a>/i
-        )?.[1] ?? ""
+        html.match(/Author:\s*<a\b[^>]*>([\s\S]*?)<\/a>/i)?.[1] ?? ""
       );
       const tags = [];
       const seenGenres = /* @__PURE__ */ new Set();
@@ -979,15 +991,13 @@ var _Sources = (() => {
         /<img\b[^>]*imgsrv[^>]*>/gi
       ) ?? []) {
         const src = this.imageSrcFromTag(imgTag);
-        if (src && !src.includes("placeholder")) {
+        if (src) {
           image = src;
           break;
         }
       }
       const rawStatus = this.stripTags(
-        html.match(
-          /(Ongoing|Completed|Hiatus)\s*Status/i
-        )?.[1] ?? "Ongoing"
+        html.match(/(Ongoing|Completed|Hiatus)\s*Status/i)?.[1] ?? "Ongoing"
       );
       const status = rawStatus.toLowerCase().startsWith("complet") ? "Completed" : "Ongoing";
       const tagSections = [
@@ -1144,9 +1154,10 @@ var _Sources = (() => {
         }
         seen.add(slug);
         const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
-        const title = this.stripTags(
-          inner.match(/<h[2-6][^>]*>([\s\S]*?)<\/h[2-6]>/i)?.[1] ?? ""
-        ) || this.getAttr(openTag, "title");
+        let title = this.getAttr(openTag, "title");
+        if (!title) {
+          title = this.stripTags(inner);
+        }
         const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
         const image = this.imageSrcFromTag(imgTag);
         if (!title || title.length < 2) {
@@ -1166,7 +1177,7 @@ var _Sources = (() => {
     async getHomePageSections(sectionCallback) {
       const section = App.createHomeSection({
         id: "latest_updates",
-        title: "Recently Updated Manga Chapters",
+        title: "Recently Updated",
         containsMoreItems: true,
         type: "singleRowNormal"
       });

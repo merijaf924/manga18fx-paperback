@@ -763,7 +763,7 @@ var _Sources = (() => {
   // src/Manga18FX/Manga18FX.ts
   var BASE = "https://manga18fx.com";
   var Manga18FXInfo = {
-    version: "1.0.7",
+    version: "1.0.8",
     name: "Manga18FX",
     description: "Extension that pulls manga from manga18fx.com.",
     author: "YourName",
@@ -996,7 +996,10 @@ var _Sources = (() => {
         const name = this.stripTags(
           block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
         );
-        if (!href || !name) {
+        if (!name || /^read\s+(first|last)$/i.test(name.trim())) {
+          continue;
+        }
+        if (!href) {
           continue;
         }
         const id = href.replace(/^https?:\/\/[^/]+/, "").split("?")[0].replace(/\/$/, "");

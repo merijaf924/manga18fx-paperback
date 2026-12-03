@@ -3,7 +3,6 @@ import {
     ChapterDetails,
     ContentRating,
     HomeSection,
-    HomeSectionType,
     PagedResults,
     PartialSourceManga,
     Request,
@@ -18,65 +17,235 @@ import {
 
 import * as cheerio from 'cheerio'
 
-import { Manga18FXParser } from './Manga18FXParser'
-import { Configuration } from './components/Configuration'
-import { Metadata, Source } from './components/Types'
 import { getSourceRequestManager } from './components/SourceRequestManager'
 
+const BASE = 'https://manga18fx.com'
+
 export const Manga18FXInfo: SourceInfo = {
-    version: '1.0.2',
+    version: '1.0.3',
     name: 'Manga18FX',
     description: 'Extension that pulls manga from manga18fx.com.',
     author: 'YourName',
     authorWebsite: 'https://github.com/merijaf924',
     icon: 'icon.png',
     contentRating: ContentRating.ADULT,
-    websiteBaseURL: `${Configuration.baseUrl}/`,
-    // NOTE: CLOUDFLARE_BYPASS_REQUIRED removed - the site is not behind a
-    // Cloudflare challenge, and the app expects a method name we don't have.
+    websiteBaseURL: `${BASE}/`,
     intents:
-        SourceIntents.MANGA_CHAPTERS |
-        SourceIntents.HOMEPAGE_SECTIONS,
+        SourceIntents.MANGA_CHAPTERS | SourceIntents.HOMEPAGE_SECTIONS,
     sourceTags: []
 }
 
-export class Manga18FX implements Source {
-    requestManager: RequestManager = getSourceRequestManager(
-        Configuration.baseUrl
-    )
+export class Manga18FX {
+    requestManager: RequestManager = getSourceRequestManager(BASE)
     stateManager = App.createSourceStateManager()
-    parser = new Manga18FXParser()
 
-    mangaUrl(mangaId: string): string {
-        return `${Configuration.baseUrl}/${Configuration.directoryPath}/${mangaId}`
+    // ---------- helpers (inlined, no external imports) ----------
+
+    slugFromHref(href: string): string {
+        if (!href || typeof href !== 'string') {
+            return ''
+        }
+        const clean = href.split('?')[0]?.replace(/\/$/, '') ?? ''
+        const parts = clean.split('/').filter((x) => x.length > 0)
+        if (parts.length === 2 && parts[0] === 'manga') {
+            return parts[1] ?? ''
+        }
+        return ''
     }
 
+    imageSrc(el: cheerio.Cheerio<cheerio.Element>): string {
+        const src =
+            el.attr('data-src') ??
+            el.attr('data-lazy-src') ??
+            el.attr('data-cfsrc') ??
+            el.attr('src') ??
+            ''
+        if (!src || src.includes('search-loading')) {
+            return ''
+        }
+        if (src.startsWith('http')) {
+            return encodeURI(src.trim())
+        }
+        if (src.startsWith('//')) {
+            return encodeURI(`https:${src.trim()}`)
+        }
+        return encodeURI(`${BASE}${src}`)
+    }
+
+    parseCards($: cheerio.CheerioAPI): PartialSourceManga[] {
+        const images: Record<string, string> = {}
+        const titles: Record<string, string> = {}
+        const subtitles: Record<string, string> = {}
+
+        for (const img of $('img').toArray()) {
+            const slug = this.slugFromHref(
+                $(img).closest('a[href*="/manga/"]').attr('href') ?? ''
+            )
+            const src = this.imageSrc($(img))
+            if (slug && src && !images[slug]) {
+                images[slug] = src
+            }
+        }
+
+        for (const anchor of $('a[href*="/manga/"]').toArray()) {
+            const slug = this.slugFromHref($(anchor).attr('href') ?? '')
+            if (!slug || titles[slug]) {
+                continue
+            }
+            const candidate =
+                ($(anchor).attr('title') ?? '').trim() ||
+                $(anchor).text().trim()
+            if (
+                !candidate ||
+                candidate.length < 2 ||
+                candidate.toLowerCase().startsWith('read ') ||
+                candidate === '18+' ||
+                candidate.toLowerCase() === 'manga'
+            ) {
+                continue
+            }
+            titles[slug] = candidate
+        }
+
+        for (const anchor of $('a[href*="/chapter-"]').toArray()) {
+            const parts = (($(anchor).attr('href') ?? '').split('?')[0] ?? '')
+                .replace(/\/$/, '')
+                .split('/')
+                .filter((x) => x.length > 0)
+            const slug =
+                parts.length >= 3 && parts[0] === 'manga' ? parts[1] ?? '' : ''
+            const label = $(anchor).text().trim()
+            if (slug && !subtitles[slug] && label) {
+                subtitles[slug] = label
+            }
+        }
+
+        const results: PartialSourceManga[] = []
+        for (const [slug, title] of Object.entries(titles)) {
+            if (!slug || !title || title.trim().length < 2) {
+                continue
+            }
+            results.push(
+                App.createPartialSourceManga({
+                    mangaId: slug,
+                    title,
+                    image: images[slug] ?? '',
+                    subtitle: subtitles[slug] ?? ''
+                })
+            )
+        }
+        return results
+    }
+
+    // ---------- source methods ----------
+
     async getMangaShareUrl(mangaId: string): Promise<string> {
-        return this.mangaUrl(mangaId)
+        return `${BASE}/manga/${mangaId}`
     }
 
     async getMangaDetails(mangaId: string): Promise<SourceManga> {
         const response = await this.requestManager.schedule(
-            App.createRequest({ url: this.mangaUrl(mangaId), method: 'GET' }),
+            App.createRequest({ url: `${BASE}/manga/${mangaId}`, method: 'GET' }),
             1
         )
         this.checkResponseError(response)
-        return this.parser.parseMangaDetails(
-            cheerio.load(response.data as string),
-            mangaId
-        )
+        const $ = cheerio.load(response.data as string)
+
+        const title = $('h1').first().text().trim() || mangaId
+        const author = $('div.author-content a')
+            .toArray()
+            .map((el) => $(el).text().trim())
+            .join(', ')
+        const artist = $('a[href*="manga-artist"]')
+            .toArray()
+            .map((el) => $(el).text().trim())
+            .join(', ')
+        const tags: TagSection[] = [
+            App.createTagSection({
+                id: '0',
+                label: 'genres',
+                tags: $('div.genres-content a')
+                    .toArray()
+                    .map((el) => {
+                        const label = $(el).text().trim()
+                        const id = (($(el).attr('href') ?? '').split('/').pop() ?? '')
+                        return label && id ? App.createTag({ id, label }) : null
+                    })
+                    .filter((x): x is ReturnType<typeof App.createTag> => x !== null)
+            })
+        ]
+        let desc = ''
+        const summaryHeading = $('h2.manga-panel-title')
+            .toArray()
+            .find((el) => $(el).text().toLowerCase().includes('summary'))
+        if (summaryHeading) {
+            desc = $(summaryHeading)
+                .parent()
+                .find('p')
+                .toArray()
+                .map((el) => $(el).text().trim())
+                .join('\n')
+        }
+        const image = this.imageSrc($('img.img-loading').first())
+
+        return App.createSourceManga({
+            id: mangaId,
+            mangaInfo: App.createMangaInfo({
+                titles: [title],
+                image,
+                status: 'Ongoing',
+                author: author || 'Unknown',
+                artist: artist || 'Unknown',
+                tags,
+                desc: desc || 'N/A'
+            })
+        })
     }
 
     async getChapters(mangaId: string): Promise<Chapter[]> {
         const response = await this.requestManager.schedule(
-            App.createRequest({ url: this.mangaUrl(mangaId), method: 'GET' }),
+            App.createRequest({ url: `${BASE}/manga/${mangaId}`, method: 'GET' }),
             1
         )
         this.checkResponseError(response)
-        return this.parser.parseChapterList(
-            cheerio.load(response.data as string),
-            mangaId
-        )
+        const $ = cheerio.load(response.data as string)
+
+        const chapters: Chapter[] = []
+        let sortingIndex = 0
+        for (const chapter of $('div#chapterlist li').toArray()) {
+            const link = $('a.chapter-name', chapter)
+            const href = link.attr('href') ?? ''
+            const name = link.text().trim()
+            if (!href || !name) {
+                continue
+            }
+            const id = href
+                .replace(/^https?:\/\/[^/]+/, '')
+                .split('?')[0]
+                .replace(/\/$/, '')
+            const num = id.match(/chapter-([0-9.]+)/i)?.[1] ?? '0'
+
+            chapters.push({
+                id,
+                langCode: 'en',
+                chapNum: Number(num),
+                name,
+                time: 0,
+                sortingIndex,
+                volume: 0,
+                group: ''
+            })
+            sortingIndex--
+        }
+        if (chapters.length === 0) {
+            throw new Error(`Couldn't find any chapters for: ${mangaId}`)
+        }
+        return chapters
+            .map((chapter) => {
+                chapter.sortingIndex += chapters.length
+                return App.createChapter(chapter)
+            })
+            .reverse()
     }
 
     async getChapterDetails(
@@ -85,57 +254,7 @@ export class Manga18FX implements Source {
     ): Promise<ChapterDetails> {
         const url = chapterId.startsWith('http')
             ? chapterId
-            : `${Configuration.baseUrl}${chapterId}`
-        const response = await this.requestManager.schedule(
-            App.createRequest({ url, method: 'GET' }),
-            1
-        )
-        this.checkResponseError(response)
-        return this.parser.parseChapterDetails(
-            cheerio.load(response.data as string),
-            mangaId,
-            chapterId
-        )
-    }
-
-    async getSearchTags(): Promise<TagSection[]> {
-        const response = await this.requestManager.schedule(
-            App.createRequest({
-                url: `${Configuration.baseUrl}/`,
-                method: 'GET'
-            }),
-            1
-        )
-        this.checkResponseError(response)
-        return this.parser.parseTags(cheerio.load(response.data as string))
-    }
-
-    async getSearchResults(
-        query: SearchRequest,
-        metadata?: Metadata
-    ): Promise<PagedResults> {
-        const page: number = metadata?.page ?? 1
-        let url: string
-        const genreTag = query?.includedTags?.find((x) =>
-            x.id.startsWith('genres:')
-        )
-        const genre = genreTag?.id.replace('genres:', '')
-
-        if (query?.title) {
-            const search = encodeURIComponent(query.title)
-            url =
-                page === 1
-                    ? `${Configuration.baseUrl}/?s=${search}&post_type=wp-manga`
-                    : `${Configuration.baseUrl}/page/${page}?s=${search}&post_type=wp-manga`
-        } else if (genre) {
-            url =
-                page === 1
-                    ? `${Configuration.baseUrl}/manga-genre/${genre}`
-                    : `${Configuration.baseUrl}/manga-genre/${genre}/page/${page}`
-        } else {
-            throw new Error('No search query or genre provided!')
-        }
-
+            : `${BASE}${chapterId}`
         const response = await this.requestManager.schedule(
             App.createRequest({ url, method: 'GET' }),
             1
@@ -143,123 +262,137 @@ export class Manga18FX implements Source {
         this.checkResponseError(response)
         const $ = cheerio.load(response.data as string)
 
-        let items: PartialSourceManga[] = this.parser.parseCards($)
+        const pages: string[] = []
+        for (const img of $('div.read-content div.page-break img').toArray()) {
+            const src = this.imageSrc($(img))
+            if (src) {
+                pages.push(src)
+            }
+        }
+        if (pages.length === 0) {
+            for (const img of $('div.read-content img').toArray()) {
+                const src = this.imageSrc($(img))
+                if (src) {
+                    pages.push(src)
+                }
+            }
+        }
+        if (pages.length === 0) {
+            throw new Error(`Could not parse any pages for chapter: ${chapterId}`)
+        }
+        return App.createChapterDetails({ id: chapterId, mangaId, pages })
+    }
+
+    async getSearchTags(): Promise<TagSection[]> {
+        const response = await this.requestManager.schedule(
+            App.createRequest({ url: `${BASE}/`, method: 'GET' }),
+            1
+        )
+        this.checkResponseError(response)
+        const $ = cheerio.load(response.data as string)
+
+        const seen = new Set<string>()
+        const tags = []
+        for (const anchor of $('a[href*="/manga-genre/"]').toArray()) {
+            const id = (($(anchor).attr('href') ?? '').replace(/\/$/, '').split('/').pop() ?? '')
+            const label = $(anchor).text().trim()
+            if (!id || !label || label.length < 2 || seen.has(id)) {
+                continue
+            }
+            seen.add(id)
+            tags.push(App.createTag({ id, label }))
+        }
+        return [App.createTagSection({ id: '0', label: 'genres', tags })]
+    }
+
+    async getSearchResults(query: SearchRequest): Promise<PagedResults> {
+        const search = encodeURIComponent(query?.title ?? '')
+        const response = await this.requestManager.schedule(
+            App.createRequest({
+                url: `${BASE}/?s=${search}&post_type=wp-manga`,
+                method: 'GET'
+            }),
+            1
+        )
+        this.checkResponseError(response)
+        const $ = cheerio.load(response.data as string)
+
+        let items = this.parseCards($)
         if (query?.title) {
             const needle = query.title.toLowerCase().trim()
             items = items.filter(
                 (item) => item.title?.toLowerCase().includes(needle) ?? false
             )
         }
-
-        return App.createPagedResults({
-            results: items,
-            metadata: items.length > 0 ? { page: page + 1 } : undefined
-        })
+        return App.createPagedResults({ results: items })
     }
 
     async getHomePageSections(
         sectionCallback: (section: HomeSection) => void
     ): Promise<void> {
-        const sections = [
-            {
-                id: 'latest_updates',
-                title: 'Latest Manga Updates',
-                url: `${Configuration.baseUrl}/`
-            },
-            {
-                id: 'hot_manga',
-                title: 'Hot Manga',
-                url: `${Configuration.baseUrl}/hot-manga`
-            }
+        const definitions = [
+            { id: 'latest_updates', title: 'Latest Manga Updates', url: `${BASE}/` },
+            { id: 'hot_manga', title: 'Hot Manga', url: `${BASE}/hot-manga` }
         ]
 
         const promises: Promise<void>[] = []
-        for (const sectionData of sections) {
+        for (const def of definitions) {
             const section = App.createHomeSection({
-                id: sectionData.id,
-                title: sectionData.title,
+                id: def.id,
+                title: def.title,
                 containsMoreItems: false,
-                type: HomeSectionType.singleRowNormal
+                type: 'singleRowNormal'
             })
             sectionCallback(section)
 
             promises.push(
                 this.requestManager
                     .schedule(
-                        App.createRequest({
-                            url: sectionData.url,
-                            method: 'GET'
-                        }),
+                        App.createRequest({ url: def.url, method: 'GET' }),
                         1
                     )
                     .then((response: Response) => {
                         this.checkResponseError(response)
                         const $ = cheerio.load(response.data as string)
-                        section.items = this.parser.parseCards($)
+                        section.items = this.parseCards($)
                         sectionCallback(section)
                     })
                     .catch((error: unknown) => {
-                        console.error(
-                            `Failed to load section ${sectionData.id}:`,
-                            error
-                        )
+                        console.error(`Failed section ${def.id}:`, error)
                     })
             )
         }
         await Promise.allSettled(promises)
     }
 
-    async getViewMoreItems(
-        homepageSectionId: string,
-        _metadata?: Metadata
-    ): Promise<PagedResults> {
-        const url =
-            homepageSectionId === 'hot_manga'
-                ? `${Configuration.baseUrl}/hot-manga`
-                : `${Configuration.baseUrl}/`
+    async getViewMoreItems(): Promise<PagedResults> {
         const response = await this.requestManager.schedule(
-            App.createRequest({ url, method: 'GET' }),
+            App.createRequest({ url: `${BASE}/hot-manga`, method: 'GET' }),
             1
         )
         this.checkResponseError(response)
-        return App.createPagedResults({
-            results: this.parser.parseCards(
-                cheerio.load(response.data as string)
-            )
-        })
+        const $ = cheerio.load(response.data as string)
+        return App.createPagedResults({ results: this.parseCards($) })
     }
 
     async getCloudflareBypassRequestAsync(): Promise<Request> {
-        this.requestManager?.cookieStore?.getAllCookies().forEach((cookie) => {
-            this.requestManager?.cookieStore?.removeCookie(cookie)
-        })
         return App.createRequest({
-            url: `${Configuration.baseUrl}/`,
+            url: `${BASE}/`,
             method: 'GET',
             headers: {
-                referer: `${Configuration.baseUrl}/`,
-                origin: `${Configuration.baseUrl}`,
-                'user-agent': await this.requestManager.getDefaultUserAgent()
+                referer: `${BASE}/`,
+                origin: BASE
             }
         })
     }
 
-    // The app calls this name (without "Async") - alias it so both work.
     async getCloudflareBypassRequest(): Promise<Request> {
         return this.getCloudflareBypassRequestAsync()
     }
 
     checkResponseError(response: Response): void {
-        switch (response.status) {
-            case 403:
-            case 503:
-                throw new Error(
-                    'CLOUDFLARE BYPASS ERROR:\nPlease retry in a moment.'
-                )
-            case 404:
-                throw new Error(
-                    `The requested page ${response.request.url} was not found!`
-                )
+        if (response.status === 404) {
+            throw new Error(`Page not found: ${response.request.url}`)
         }
     }
 }

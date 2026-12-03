@@ -52,11 +52,11 @@ export class MinimalTest {
         })
     }
 
-    async getChapters(): Promise<any[]> {
+    async getChapters(): Promise<unknown[]> {
         return []
     }
 
-    async getChapterDetails(): Promise<any> {
+    async getChapterDetails(): Promise<unknown> {
         return App.createChapterDetails({
             id: 'none',
             mangaId: 'none',
@@ -80,7 +80,6 @@ export class MinimalTest {
             title: 'Minimal Test Section',
             containsMoreItems: false,
             type: 'singleRowNormal'
- as any
         })
 
         // Announce the section FIRST (empty)
@@ -106,7 +105,7 @@ export class MinimalTest {
         sectionCallback(section)
     }
 
-    async getCloudflareBypassRequestAsync(): Promise<any> {
+    async getCloudflareBypassRequestAsync(): Promise<unknown> {
         return App.createRequest({
             url: 'https://manga18fx.com/',
             method: 'GET'

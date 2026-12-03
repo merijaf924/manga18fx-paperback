@@ -763,7 +763,7 @@ var _Sources = (() => {
   // src/Manga18FX/Manga18FX.ts
   var BASE = "https://manga18fx.com";
   var Manga18FXInfo = {
-    version: "1.0.8",
+    version: "1.0.9",
     name: "Manga18FX",
     description: "Extension that pulls manga from manga18fx.com.",
     author: "YourName",
@@ -808,6 +808,12 @@ var _Sources = (() => {
         return parts[1] ?? "";
       }
       return "";
+    }
+    chapterHrefToId(href) {
+      if (!href || typeof href !== "string") {
+        return "";
+      }
+      return href.replace(/^https?:\/\/[^/]+/, "").split("?")[0].replace(/\/$/, "");
     }
     absoluteImage(src) {
       if (!src) {
@@ -983,6 +989,7 @@ var _Sources = (() => {
       );
       this.checkResponseError(response);
       const html = response.data;
+      const ownPrefix = `/manga/${mangaId}/chapter-`;
       const chapters = [];
       let sortingIndex = 0;
       const anchors = html.match(
@@ -1002,8 +1009,11 @@ var _Sources = (() => {
         if (!href) {
           continue;
         }
-        const id = href.replace(/^https?:\/\/[^/]+/, "").split("?")[0].replace(/\/$/, "");
-        if (!id || seenIds.has(id)) {
+        const id = this.chapterHrefToId(href);
+        if (!id || !id.startsWith(ownPrefix)) {
+          continue;
+        }
+        if (seenIds.has(id)) {
           continue;
         }
         seenIds.add(id);

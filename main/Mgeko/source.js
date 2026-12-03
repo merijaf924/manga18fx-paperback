@@ -763,7 +763,7 @@ var _Sources = (() => {
   // src/Mgeko/Mgeko.ts
   var BASE = "https://www.mgeko.cc";
   var MgekoInfo = {
-    version: "1.0.2",
+    version: "1.0.3",
     name: "Mgeko",
     description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
@@ -833,7 +833,7 @@ var _Sources = (() => {
     }
     /**
      * Convert mgeko's relative times ("Added 35 minutes",
-     * "1 hour, 24 minutes", "1 week, 1 day") into seconds ago.
+     * "1 hour, 24 minutes", "1 year, 2 months") into seconds ago.
      */
     relativeTimeToSeconds(text) {
       let seconds = 0;
@@ -873,15 +873,8 @@ var _Sources = (() => {
     }
     // ---------- update cards from /jumbo/manga/ ----------
     /**
-     * Layout-tolerant update card parser. We no longer depend on any
-     * specific marker/icon/heading markup. A card is kept when:
-     *  - its anchor points at /manga/<slug>/
-     *  - its text contains an "Added ..." timestamp
-     *    (only the Updates tab cards have these - the Hot/New/Most
-     *    Viewed cards do not, so they are naturally excluded)
-     * Title comes from the anchor's title attribute, falling back to
-     * the longest text run inside the card. Chapter number comes from
-     * any "Chapter N" text. Cover from the first image tag.
+     * Layout-tolerant update card parser: keep cards whose text
+     * contains an "Added ..." timestamp (only update cards have it).
      */
     parseUpdateCards(html) {
       const results = [];
@@ -910,7 +903,9 @@ var _Sources = (() => {
         let title = this.getAttr(openTag, "title");
         if (!title) {
           const chunks = text.split(/\s*[|·]\s*/);
-          title = chunks.length > 0 ? chunks.reduce((a, b) => a.length >= b.length ? a : b, "") : "";
+          title = chunks.length > 0 ? chunks.reduce(
+            (a, b) => a.length >= b.length ? a : b
+          ) : "";
         }
         if (!title || title.length < 2) {
           continue;
@@ -1017,15 +1012,31 @@ var _Sources = (() => {
       });
     }
     async getChapters(mangaId) {
-      const response = await this.requestManager.schedule(
-        App.createRequest({
-          url: `${BASE}/manga/${mangaId}/`,
-          method: "GET"
-        }),
-        1
-      );
-      this.checkResponseError(response);
-      const html = response.data;
+      let html = "";
+      try {
+        const allResponse = await this.requestManager.schedule(
+          App.createRequest({
+            url: `${BASE}/manga/${mangaId}/all-chapters/`,
+            method: "GET"
+          }),
+          1
+        );
+        if (allResponse.status === 200) {
+          html = allResponse.data;
+        }
+      } catch {
+      }
+      if (!html || !html.includes("chapter-")) {
+        const response = await this.requestManager.schedule(
+          App.createRequest({
+            url: `${BASE}/manga/${mangaId}/`,
+            method: "GET"
+          }),
+          1
+        );
+        this.checkResponseError(response);
+        html = response.data;
+      }
       const chapters = [];
       let sortingIndex = 0;
       const seenIds = /* @__PURE__ */ new Set();

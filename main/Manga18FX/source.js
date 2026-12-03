@@ -763,7 +763,7 @@ var _Sources = (() => {
   // src/Manga18FX/Manga18FX.ts
   var BASE = "https://manga18fx.com";
   var Manga18FXInfo = {
-    version: "1.0.5",
+    version: "1.0.6",
     name: "Manga18FX",
     description: "Extension that pulls manga from manga18fx.com.",
     author: "YourName",
@@ -822,13 +822,16 @@ var _Sources = (() => {
       return encodeURI(this.decodeEntities(full));
     }
     imageSrcFromTag(imgTag) {
+      if (!imgTag) {
+        return "";
+      }
       const src = this.getAttr(imgTag, "data-src") || this.getAttr(imgTag, "data-lazy-src") || this.getAttr(imgTag, "data-original") || this.getAttr(imgTag, "src") || this.getAttr(imgTag, "srcset").split(" ")[0] || "";
       if (!src || src.includes("search-loading")) {
         return "";
       }
       return this.absoluteImage(src);
     }
-    // ---------- card parsing (home / hot / genre / search pages) ----------
+    // ---------- card parsing ----------
     parseCards(html) {
       const images = {};
       const titles = {};
@@ -844,7 +847,7 @@ var _Sources = (() => {
           const slug2 = parts.length >= 3 && parts[0] === "manga" ? parts[1] ?? "" : "";
           const num = href.match(/chapter-([0-9.]+)/i)?.[1];
           if (slug2 && !subtitles[slug2]) {
-            subtitles[slug2] = num ? `Ch. ${num}` : this.stripTags(inner);
+            subtitles[slug2] = num ? `Ch. ${num}` : "";
           }
           continue;
         }
@@ -1088,79 +1091,39 @@ var _Sources = (() => {
       return App.createPagedResults({ results: items });
     }
     async getHomePageSections(sectionCallback) {
-      const definitions = [
-        {
-          id: "latest_updates",
-          title: "Latest Manga Updates",
-          url: `${BASE}/`
-        },
-        {
-          id: "hot_manga",
-          title: "Hot Manga",
-          url: `${BASE}/hot-manga`
-        }
-      ];
-      const promises = [];
-      for (const def of definitions) {
-        const section = App.createHomeSection({
-          id: def.id,
-          title: def.title,
-          // true = the red expand arrow appears on this section
-          containsMoreItems: true,
-          type: "singleRowNormal"
-        });
-        sectionCallback(section);
-        promises.push(
-          this.requestManager.schedule(
-            App.createRequest({ url: def.url, method: "GET" }),
-            1
-          ).then((response) => {
-            this.checkResponseError(response);
-            section.items = this.parseCards(
-              response.data
-            );
-            sectionCallback(section);
-          }).catch((error) => {
-            console.error(`Failed section ${def.id}:`, error);
-          })
-        );
-      }
-      await Promise.allSettled(promises);
+      const section = App.createHomeSection({
+        id: "latest_updates",
+        title: "Latest Manga Updates",
+        containsMoreItems: true,
+        type: "singleRowNormal"
+      });
+      sectionCallback(section);
+      const response = await this.requestManager.schedule(
+        App.createRequest({ url: `${BASE}/`, method: "GET" }),
+        1
+      );
+      this.checkResponseError(response);
+      section.items = this.parseCards(response.data);
+      sectionCallback(section);
     }
     /**
-     * The red expand-arrow button opens a full paged grid of the section.
-     * "Latest Manga Updates" pages at manga18fx.com/page/N,
-     * "Hot Manga" is a single page list.
+     * The red expand-arrow grid. Pages through manga18fx.com/page/N.
      */
     async getViewMoreItems(homepageSectionId, metadata) {
-      const page = metadata?.page ?? 1;
-      let url;
-      let nextMetadata;
-      switch (homepageSectionId) {
-        case "latest_updates": {
-          url = page === 1 ? `${BASE}/` : `${BASE}/page/${page}`;
-          nextMetadata = { page: page + 1 };
-          break;
-        }
-        case "hot_manga": {
-          url = `${BASE}/hot-manga`;
-          nextMetadata = void 0;
-          break;
-        }
-        default:
-          throw new Error(
-            `Invalid homepageSectionId: ${homepageSectionId}`
-          );
+      if (homepageSectionId !== "latest_updates") {
+        throw new Error(
+          `Invalid homepageSectionId: ${homepageSectionId}`
+        );
       }
+      const page = metadata?.page ?? 1;
+      const url = page === 1 ? `${BASE}/` : `${BASE}/page/${page}`;
       const response = await this.requestManager.schedule(
         App.createRequest({ url, method: "GET" }),
         1
       );
       this.checkResponseError(response);
       const items = this.parseCards(response.data);
-      if (items.length === 0) {
-        nextMetadata = void 0;
-      }
+      const nextMetadata = items.length > 0 ? { page: page + 1 } : void 0;
       return App.createPagedResults({
         results: items,
         metadata: nextMetadata

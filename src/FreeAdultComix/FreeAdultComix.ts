@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const FreeAdultComixInfo: SourceInfo = {
-    version: '1.0.0',
+    version: '1.0.1',
     name: 'FreeAdultComix',
     description: 'Extension that pulls comics from freeadultcomix.com.',
     author: 'YourName',
@@ -81,9 +81,6 @@ export class FreeAdultComix {
         if (!href || typeof href !== 'string') {
             return ''
         }
-        if (!href.includes('freeadultcomix.com') && !href.startsWith('/')) {
-            return ''
-        }
         const clean = href.split('?')[0]?.replace(/\/$/, '') ?? ''
         const parts = clean
             .replace(/^https?:\/\/[^/]+/, '')
@@ -95,8 +92,9 @@ export class FreeAdultComix {
         const slug = parts[0] ?? ''
         const banned = [
             'category', 'tag', 'page', 'wp-content', 'wp-admin',
-            'wp-login', 'author', 'feed', 'search', 'about',
-            'contact', 'privacy-policy', 'dmca', 'tag', 'home'
+            'wp-login', 'wp-json', 'author', 'feed', 'search',
+            'about', 'contact', 'privacy-policy', 'dmca', 'home',
+            'comments', 'cdn-cgi'
         ]
         if (banned.includes(slug.toLowerCase())) {
             return ''
@@ -142,19 +140,13 @@ export class FreeAdultComix {
     // ---------- card parsing (home grid + /page/N/) ----------
 
     parseCards(html: string): PartialSourceManga[] {
-        const results: PartialSourceManga[] = []
-        const seen = new Set<string>()
+        const covers: Record<string, string> = {}
+        const titles: Record<string, string> = {}
+        const order: string[] = []
 
-        // Card structure (verified from the live site):
-        // <a href="https://freeadultcomix.com/<slug>/" title="...">
-        //   <img src=".../cover-xxx.webp">
-        // </a>
-        // <a href=".../<slug>/">
-        //   <h2>Title</h2>
-        // </a>
         const anchors =
             html.match(
-                /<a\b[^>]*href="https?:\/\/freeadultcomix\.com\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+                /<a\b[^>]*href="https?:\/\/(?:www\.)?freeadultcomix\.com\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
             ) ?? []
 
         for (const block of anchors) {
@@ -170,46 +162,53 @@ export class FreeAdultComix {
                 .replace(/^<a\b[^>]*>/i, '')
                 .replace(/<\/a>$/i, '')
 
-            // Cover: only from links that wrap an <img>
-            if (!results.some((r) => r.mangaId === slug)) {
+            // Cover: link wrapping an image
+            if (!covers[slug]) {
                 const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
                 const image = this.imageSrcFromTag(imgTag)
+                if (image) {
+                    covers[slug] = image
+                }
+            }
 
-                // Title: <h2> inside the link, else the title attr,
-                // else the img alt
+            // Title: heading inside the link, title attr, or alt
+            if (!titles[slug]) {
                 let title =
                     this.stripTags(
-                        inner.match(/<h2[^>]*>([\s\S]*?)<\/h2>/i)?.[1] ?? ''
+                        inner.match(
+                            /<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i
+                        )?.[1] ?? ''
                     ) ||
                     this.getAttr(openTag, 'title') ||
-                    this.getAttr(imgTag, 'alt')
-
-                if (!title) {
-                    // Find the title-only link for this slug elsewhere
-                    // in the html (second <a> per card)
-                    const titleMatch = html.match(
-                        new RegExp(
-                            `<a\\b[^>]*href="[^"]*/${slug}/?"[^>]*>\\s*<h2[^>]*>([\\s\\S]*?)</h2>`,
-                            'i'
-                        )
+                    this.getAttr(
+                        inner.match(/<img\b[^>]*>/i)?.[0] ?? '',
+                        'alt'
                     )
-                    title = this.stripTags(titleMatch?.[1] ?? '')
-                }
-
                 title = this.decodeEntities(title)
-                if (!title || title.length < 2) {
-                    continue
+                if (title && title.length >= 2) {
+                    titles[slug] = title
                 }
-                seen.add(slug)
-                results.push(
-                    App.createPartialSourceManga({
-                        mangaId: slug,
-                        title,
-                        image,
-                        subtitle: ''
-                    })
-                )
             }
+
+            if (!order.includes(slug)) {
+                order.push(slug)
+            }
+        }
+
+        const results: PartialSourceManga[] = []
+        for (const slug of order) {
+            const title = titles[slug]
+            if (!title) {
+                continue
+            }
+            results.push(
+                App.createPartialSourceManga({
+                    mangaId: slug,
+                    title,
+                    image: covers[slug] ?? '',
+                    subtitle: ''
+                })
+            )
         }
         return results
     }
@@ -229,12 +228,18 @@ export class FreeAdultComix {
             1
         )
         this.checkResponseError(response)
-        const html = response.data as string
+        let html = response.data as string
 
         const title =
             this.stripTags(
                 html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? ''
             ) || mangaId.replace(/-/g, ' ')
+
+        // Cut before the Related posts - their covers would leak in
+        const relatedIdx = html.toUpperCase().indexOf('RELATED')
+        if (relatedIdx > 0) {
+            html = html.slice(0, relatedIdx)
+        }
 
         let desc = ''
         for (const p of html.match(/<p[^>]*>[\s\S]*?<\/p>/gi) ?? []) {
@@ -247,31 +252,31 @@ export class FreeAdultComix {
 
         // Cover: first uploads image on the post
         let image = ''
-        for (const block of html.match(
-            /\(https?:\/\/freeadultcomix\.com\/wp-content\/uploads\/[^)]*\)/gi
-        ) ?? []) {
-            image = block.replace(/^\(/, '').replace(/\)$/, '')
-            break
-        }
-        if (!image) {
-            const imgTag =
-                html.match(
-                    /<img\b[^>]*src="[^"]*wp-content\/uploads[^"]*"/i
-                )?.[0] ?? ''
-            image = this.imageSrcFromTag(imgTag)
-        }
+        const imgTag =
+            html.match(
+                /<img\b[^>]*src="[^"]*wp-content\/uploads[^"]*"/i
+            )?.[0] ?? ''
+        image = this.imageSrcFromTag(imgTag)
 
-        // Tags from the post's tag links
+        // Tags from the post's tag/category links (after Related cut)
         const tags: Tag[] = []
         const seenTags = new Set<string>()
-        for (const block of html.match(
-            /<a\b[^>]*href="[^"]*\/tag\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        const tagHtml = (response.data as string).slice(
+            0,
+            (response.data as string).toUpperCase().indexOf('RELATED') > 0
+                ? (response.data as string)
+                      .toUpperCase()
+                      .indexOf('RELATED')
+                : undefined
+        )
+        for (const block of tagHtml.match(
+            /<a\b[^>]*href="[^"]*\/(?:tag|category)\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
         ) ?? []) {
             const label = this.stripTags(
                 block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
             )
             const id = label.toLowerCase()
-            if (label && label.length > 1 && !seenTags.has(id)) {
+            if (label && label.length > 1 && label.length < 25 && !seenTags.has(id)) {
                 seenTags.add(id)
                 tags.push(App.createTag({ id, label }))
             }
@@ -322,11 +327,19 @@ export class FreeAdultComix {
             1
         )
         this.checkResponseError(response)
-        const html = response.data as string
+        let html = response.data as string
 
-        // Verified: every comic page is
-        // freeadultcomix.com/wp-content/uploads/<date>/<file>.webp|.jpg
-        // Deduplicated, order preserved.
+        // THE FIX: cut before the "Related" posts section so their
+        // cover images don't leak in as extra pages.
+        const relatedIdx = html.toUpperCase().indexOf('RELATED')
+        if (relatedIdx > 0) {
+            html = html.slice(0, relatedIdx)
+        }
+
+        // THE FIX: each image appears up to 3x in the HTML (full-size
+        // in the <a> href, a scaled -WIDTHxHEIGHT thumbnail in <img
+        // src>, full-size again in srcset). Normalize by stripping
+        // the dimension suffix and keep ONE url per base filename.
         const pages: string[] = []
         const seen = new Set<string>()
         const urls =
@@ -334,12 +347,15 @@ export class FreeAdultComix {
                 /https?:\/\/freeadultcomix\.com\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
             ) ?? []
         for (const url of urls) {
-            const clean = this.decodeEntities(url)
-            if (seen.has(clean)) {
+            const base = this.decodeEntities(url).replace(
+                /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
+                ''
+            )
+            if (seen.has(base)) {
                 continue
             }
-            seen.add(clean)
-            pages.push(encodeURI(clean))
+            seen.add(base)
+            pages.push(encodeURI(base))
         }
 
         if (pages.length === 0) {
@@ -415,9 +431,6 @@ export class FreeAdultComix {
         sectionCallback(section)
     }
 
-    /**
-     * The red expand-arrow grid. Pages through freeadultcomix.com/page/N/
-     */
     async getViewMoreItems(
         homepageSectionId: string,
         metadata?: PageMetadata
@@ -429,10 +442,7 @@ export class FreeAdultComix {
         }
 
         const page: number = metadata?.page ?? 1
-        const url =
-            page === 1
-                ? `${BASE}/`
-                : `${BASE}/page/${page}/`
+        const url = page === 1 ? `${BASE}/` : `${BASE}/page/${page}/`
 
         const response = await this.requestManager.schedule(
             App.createRequest({ url, method: 'GET' }),

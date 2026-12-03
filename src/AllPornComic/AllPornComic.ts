@@ -26,7 +26,7 @@ interface PageMetadata {
 }
 
 export const AllPornComicInfo: SourceInfo = {
-    version: '1.0.0',
+    version: '1.0.1',
     name: 'AllPornComic',
     description: 'Extension that pulls comics from allporncomic.com.',
     author: 'YourName',
@@ -78,7 +78,11 @@ export class AllPornComic {
             return ''
         }
         const clean = href.split('?')[0]?.replace(/\/$/, '') ?? ''
-        const parts = clean.split('/').filter((x) => x.length > 0)
+        const parts = clean
+            .replace(/^https?:\/\/[^/]+/, '')
+            .split('/')
+            .filter((x) => x.length > 0)
+        // /porncomic/<slug> (relative) OR https://site/porncomic/<slug>
         if (parts.length === 2 && parts[0] === 'porncomic') {
             return parts[1] ?? ''
         }
@@ -120,13 +124,20 @@ export class AllPornComic {
         return this.absoluteImage(src)
     }
 
-    // ---------- card parsing (/porncomic/ + /porncomic/page/N/) ----------
+    // ---------- card parsing ----------
 
+    /**
+     * Madara cards are TWO separate <a> tags per comic:
+     *   1. cover:  <a href=".../porncomic/<slug>/"><img ...></a>
+     *   2. title:  <a href=".../porncomic/<slug>/">Title</a>
+     *              (often wrapping a heading)
+     * Collect covers and titles per slug independently, then merge.
+     */
     parseCards(html: string): PartialSourceManga[] {
-        const results: PartialSourceManga[] = []
-        const seen = new Set<string>()
+        const covers: Record<string, string> = {}
+        const titles: Record<string, string> = {}
+        const order: string[] = []
 
-        // On card grids the cover <img> sits inside the <a> to the comic.
         const anchors =
             html.match(
                 /<a\b[^>]*href="[^"]*\/porncomic\/[^"]+"[^>]*>[\s\S]*?<\/a>/gi
@@ -138,31 +149,54 @@ export class AllPornComic {
                 openEnd >= 0 ? block.slice(0, openEnd + 1) : block
             const href = this.getAttr(openTag, 'href')
             const slug = this.comicSlugFromHref(href)
-            if (!slug || seen.has(slug)) {
+            if (!slug) {
                 continue
             }
-            seen.add(slug)
-
             const inner = block
                 .replace(/^<a\b[^>]*>/i, '')
                 .replace(/<\/a>$/i, '')
 
-            let title = this.getAttr(openTag, 'title')
-            if (!title) {
-                title = this.stripTags(inner)
+            // Cover: link wrapping an image
+            if (!covers[slug]) {
+                const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
+                const image = this.imageSrcFromTag(imgTag)
+                if (image) {
+                    covers[slug] = image
+                }
             }
-            if (!title || title.length < 2) {
+
+            // Title: heading inside the link, title attr, or link text
+            if (!titles[slug]) {
+                let title =
+                    this.stripTags(
+                        inner.match(
+                            /<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i
+                        )?.[1] ?? ''
+                    ) ||
+                    this.getAttr(openTag, 'title') ||
+                    this.stripTags(inner)
+                title = this.decodeEntities(title)
+                if (title && title.length >= 2) {
+                    titles[slug] = title
+                }
+            }
+
+            if (!order.includes(slug)) {
+                order.push(slug)
+            }
+        }
+
+        const results: PartialSourceManga[] = []
+        for (const slug of order) {
+            const title = titles[slug]
+            if (!title) {
                 continue
             }
-
-            const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
-            const image = this.imageSrcFromTag(imgTag)
-
             results.push(
                 App.createPartialSourceManga({
                     mangaId: slug,
-                    title: this.decodeEntities(title),
-                    image,
+                    title,
+                    image: covers[slug] ?? '',
                     subtitle: ''
                 })
             )
@@ -190,33 +224,32 @@ export class AllPornComic {
         const title =
             this.stripTags(
                 html.match(
-                    /<div[^>]*class="[^"]*post-title[^"]*"[^>]*>\s*<h1[^>]*>([\s\S]*?)<\/h1>/i
+                    /<div[^>]*class="[^"]*post-title[^"]*"[^>]*>\s*<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i
                 )?.[1] ??
-                    html.match(
-                        /<div[^>]*class="[^"]*post-title[^"]*"[^>]*>\s*<h3[^>]*>([\s\S]*?)<\/h3>/i
-                    )?.[1] ??
                     html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ??
                     ''
             ) || mangaId
 
-        // Madara genre links: /porncomic-genre/<slug>/ or wp-manga-genre
+        // Real genre links only - skips the "ALL GENRES" dropdown
         const tags: Tag[] = []
         const seenGenres = new Set<string>()
         for (const block of html.match(
-            /<a\b[^>]*genre[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+            /<a\b[^>]*href="[^"]*(?:-genre|\/genre\/)[^"]*"[^>]*>[\s\S]*?<\/a>/gi
         ) ?? []) {
             const label = this.stripTags(
                 block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
             )
-            const id = label.toLowerCase()
+            const lower = label.toLowerCase()
             if (
                 label &&
                 label.length > 1 &&
                 label.length < 25 &&
-                !seenGenres.has(id)
+                !seenGenres.has(lower) &&
+                lower !== 'all genres' &&
+                lower !== 'genres'
             ) {
-                seenGenres.add(id)
-                tags.push(App.createTag({ id, label }))
+                seenGenres.add(lower)
+                tags.push(App.createTag({ id: lower, label }))
             }
         }
 
@@ -243,9 +276,9 @@ export class AllPornComic {
             html.match(
                 /<div[^>]*class="[^"]*summary_image[^"]*"[\s\S]{0,3000}?<\/div>/i
             )?.[0] ?? ''
-        const coverTag =
+        image = this.imageSrcFromTag(
             coverBlock.match(/<img\b[^>]*>/i)?.[0] ?? ''
-        image = this.imageSrcFromTag(coverTag)
+        )
 
         const tagSections: TagSection[] = [
             App.createTagSection({ id: '0', label: 'genres', tags })
@@ -254,13 +287,13 @@ export class AllPornComic {
         return App.createSourceManga({
             id: mangaId,
             mangaInfo: App.createMangaInfo({
-                titles: [title],
+                titles: [this.decodeEntities(title)],
                 image,
                 status: 'Ongoing',
                 author: 'Unknown',
                 artist: 'Unknown',
                 tags: tagSections,
-                desc: desc || 'N/A'
+                desc: this.decodeEntities(desc) || 'N/A'
             })
         })
     }
@@ -276,13 +309,12 @@ export class AllPornComic {
         this.checkResponseError(response)
         const html = response.data as string
 
-        // Madara chapter list: /porncomic/<slug>/<chapter-slug>/
-        // Both /chapter-N/ and named-slug chapters exist ("1 . The Red
-        // Comet"), so we accept any sub-path of this comic.
         const chapters: Chapter[] = []
         let sortingIndex = 0
         const seenIds = new Set<string>()
 
+        // Madara chapter list links:
+        // /porncomic/<this-slug>/<chapter-slug>/
         const anchors =
             html.match(
                 /<a\b[^>]*href="[^"]*\/porncomic\/[^"]+\/[^"]+"[^>]*>[\s\S]*?<\/a>/gi
@@ -301,10 +333,14 @@ export class AllPornComic {
             }
 
             const clean = href.split('?')[0].replace(/\/$/, '')
-            const parts = clean.split('/').filter((x) => x.length > 0)
-            // Must be /porncomic/<this-slug>/<chapter-slug>/
+            const parts = clean
+                .replace(/^https?:\/\/[^/]+/, '')
+                .split('/')
+                .filter((x) => x.length > 0)
+            if (parts.length !== 3) {
+                continue
+            }
             if (
-                parts.length !== 3 ||
                 parts[0] !== 'porncomic' ||
                 (parts[1] ?? '') !== mangaId
             ) {
@@ -330,12 +366,10 @@ export class AllPornComic {
                 if (leading?.[1]) {
                     num = leading[1]
                 } else {
-                    const chHref = (parts[2] ?? '').match(
-                        /chapter-([0-9]+(?:\.[0-9]+)?)/i
-                    )
-                    if (chHref?.[1]) {
-                        num = chHref[1]
-                    }
+                    num =
+                        (parts[2] ?? '').match(
+                            /chapter-([0-9]+(?:\.[0-9]+)?)/i
+                        )?.[1] ?? ''
                 }
             }
 
@@ -353,8 +387,7 @@ export class AllPornComic {
         }
 
         if (chapters.length === 0) {
-            // Some comics are single-chapter: fall back to one entry
-            // pointing at the comic itself.
+            // Single-chapter comic fallback
             chapters.push({
                 id: `${PATH}/${mangaId}`,
                 langCode: 'en',
@@ -386,34 +419,33 @@ export class AllPornComic {
             1
         )
         this.checkResponseError(response)
-        const html = response.data as string
+        let html = response.data as string
 
-        // Madara reader: images inside .reading-content with
-        // wp-manga-chapter-img class, or inside entry-content
-        const pages: string[] = []
-        const blocks = [
-            // Madara reader content block
-            ...(
-                html.match(
-                    /class="[^"]*reading-content[^"]*"[\s\S]*?<\/div>/i
-                ) ?? []
-            )
-        ]
-        let readerHtml = blocks[0] ?? ''
-        if (!readerHtml) {
-            readerHtml =
-                html.match(
-                    /class="[^"]*entry-content[^"]*"[\s\S]{0,200000}?<\/div>/i
-                )?.[0] ?? html
+        // Cut related/recommendation blocks so their covers don't
+        // leak in as extra pages.
+        const relIdx = html.search(
+            /class="[^"]*(?:related|recommend)[^"]*"/i
+        )
+        if (relIdx > 0) {
+            html = html.slice(0, relIdx)
         }
 
-        for (const imgTag of readerHtml.match(
-            /<img\b[^>]*>/gi
-        ) ?? []) {
-            const src = this.imageSrcFromTag(imgTag)
-            if (src && !src.includes('dflazy')) {
-                pages.push(src)
+        const pages: string[] = []
+        const seen = new Set<string>()
+        const urls =
+            html.match(
+                /https?:\/\/[^"'\s)]+\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
+            ) ?? []
+        for (const pageUrl of urls) {
+            const base = this.decodeEntities(pageUrl).replace(
+                /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
+                ''
+            )
+            if (seen.has(base)) {
+                continue
             }
+            seen.add(base)
+            pages.push(encodeURI(base))
         }
 
         if (pages.length === 0) {
@@ -438,15 +470,22 @@ export class AllPornComic {
         const tags: Tag[] = []
         const seen = new Set<string>()
         for (const block of html.match(
-            /<a\b[^>]*genre[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+            /<a\b[^>]*href="[^"]*(?:-genre|\/genre\/)[^"]*"[^>]*>[\s\S]*?<\/a>/gi
         ) ?? []) {
             const label = this.stripTags(
                 block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
             )
-            const id = label.toLowerCase()
-            if (label && label.length > 1 && label.length < 25 && !seen.has(id)) {
-                seen.add(id)
-                tags.push(App.createTag({ id, label }))
+            const lower = label.toLowerCase()
+            if (
+                label &&
+                label.length > 1 &&
+                label.length < 25 &&
+                !seen.has(lower) &&
+                lower !== 'all genres' &&
+                lower !== 'genres'
+            ) {
+                seen.add(lower)
+                tags.push(App.createTag({ id: lower, label }))
             }
         }
         return [App.createTagSection({ id: '0', label: 'genres', tags })]
@@ -479,7 +518,7 @@ export class AllPornComic {
 
         const response = await this.requestManager.schedule(
             App.createRequest({
-                url: `${BASE}${PATH}/?m_orderby=modified`,
+                url: `${BASE}${PATH}/`,
                 method: 'GET'
             }),
             1
@@ -502,8 +541,8 @@ export class AllPornComic {
         const page: number = metadata?.page ?? 1
         const url =
             page === 1
-                ? `${BASE}${PATH}/?m_orderby=modified`
-                : `${BASE}${PATH}/page/${page}/?m_orderby=modified`
+                ? `${BASE}${PATH}/`
+                : `${BASE}${PATH}/page/${page}/`
 
         const response = await this.requestManager.schedule(
             App.createRequest({ url, method: 'GET' }),

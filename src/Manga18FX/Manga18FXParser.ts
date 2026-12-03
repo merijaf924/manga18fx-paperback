@@ -19,6 +19,9 @@ export class Manga18FXParser {
      * Returns '' for chapter links, genre links, etc.
      */
     slugFromHref(href: string): string {
+        if (!href || typeof href !== 'string') {
+            return ''
+        }
         const clean = href.split('?')[0]?.replace(/\/$/, '') ?? ''
         const parts = clean.split('/').filter((x) => x.length > 0)
         if (parts.length === 2 && parts[0] === 'manga') {
@@ -27,7 +30,15 @@ export class Manga18FXParser {
         return ''
     }
 
-    imageSrc($: cheerio.CheerioAPI, img: cheerio.Element): string {
+    /**
+     * Never return undefined for an image - always a string (possibly ''),
+     * so the app's type validator never receives an Optional where it
+     * expects a String/IconText.
+     */
+    imageSrc($: cheerio.CheerioAPI, img: cheerio.Element | undefined): string {
+        if (!img) {
+            return ''
+        }
         const el = $(img)
         const src =
             el.attr('data-src') ??
@@ -35,17 +46,33 @@ export class Manga18FXParser {
             el.attr('data-cfsrc') ??
             el.attr('src') ??
             ''
-        if (!src) return ''
+        if (!src || typeof src !== 'string') {
+            return ''
+        }
+        if (src.includes('search-loading')) {
+            return ''
+        }
         if (src.startsWith('http')) {
             return encodeURI(decodeHTMLEntity(src.trim()))
         }
-        return encodeURI(decodeHTMLEntity(`${Configuration.baseUrl}${src}`))
+        if (src.startsWith('//')) {
+            return encodeURI(
+                decodeHTMLEntity(`https:${src.trim()}`)
+            )
+        }
+        return encodeURI(
+            decodeHTMLEntity(`${Configuration.baseUrl}${src}`)
+        )
     }
 
     /**
      * Layout-independent card parser. Every manga card contains at least
      * one <a href="/manga/<slug>"> link and an <img> with data-src.
-     * Works on homepage, hot-manga, genre pages and search pages alike.
+     *
+     * DEFENSIVE: every field handed to the app is guaranteed to be a
+     * valid string. Items missing a title are skipped entirely so the
+     * app never receives an Optional where it expects a String
+     * (the cause of the "Invalid type for key title/label" rejections).
      */
     parseCards($: cheerio.CheerioAPI): PartialSourceManga[] {
         const images: Record<string, string> = {}
@@ -60,7 +87,7 @@ export class Manga18FXParser {
                 continue
             }
             const src = this.imageSrc($, img)
-            if (src && !images[slug] && !src.includes('search-loading')) {
+            if (src && !images[slug]) {
                 images[slug] = src
             }
         }
@@ -69,19 +96,25 @@ export class Manga18FXParser {
         for (const anchor of $('a[href*="/manga/"]').toArray()) {
             const slug = this.slugFromHref($(anchor).attr('href') ?? '')
             if (!slug) {
-                continue
-            }
+                continue }
             const titleAttr = $(anchor).attr('title')?.trim() ?? ''
             const text = $(anchor).text().trim()
             const candidate = titleAttr || text
+
+            // Defensive: skip useless/placeholder link texts so we never
+            // register a card with a junk title.
             if (
-                candidate &&
-                !titles[slug] &&
-                candidate.length > 1 &&
-                !candidate.toLowerCase().startsWith('read ')
+                !candidate ||
+                candidate.length < 2 ||
+                titles[slug] ||
+                candidate.toLowerCase().startsWith('read ') ||
+                candidate === '18+' ||
+                candidate.toLowerCase() === 'manga' ||
+                candidate.toLowerCase() === 'genres'
             ) {
-                titles[slug] = decodeHTMLEntity(candidate)
+                continue
             }
+            titles[slug] = decodeHTMLEntity(candidate)
         }
 
         // Gather latest chapter as subtitle per slug
@@ -98,14 +131,17 @@ export class Manga18FXParser {
                 continue
             }
             const label = $(anchor).text().trim()
-            if (label) {
+            if (label && label.length > 1) {
                 subtitles[slug] = decodeHTMLEntity(label)
             }
         }
 
+        // DEFENSIVE: only emit items that are complete enough for the
+        // app's validator. Missing/short titles get skipped, images and
+        // subtitles always fall back to '' (never undefined).
         const results: PartialSourceManga[] = []
         for (const [slug, title] of Object.entries(titles)) {
-            if (!slug || !title) {
+            if (!slug || !title || title.trim().length < 2) {
                 continue
             }
             results.push(
@@ -121,11 +157,13 @@ export class Manga18FXParser {
     }
 
     /**
-     * Manga details page parser. Selectors match the provided HTML
-     * snippets exactly (h1, .author-content, .genres-content, etc).
+     * Manga details page parser. Selectors match the site's HTML:
+     * h1 title, .author-content, .genres-content, img.img-loading,
+     * h2.manga-panel-title "Summary" + <p>.
      */
     parseMangaDetails($: cheerio.CheerioAPI, mangaId: string): SourceManga {
-        const mainTitle = decodeHTMLEntity($('h1').first().text().trim())
+        const mainTitleRaw = decodeHTMLEntity($('h1').first().text().trim())
+        const mainTitle = mainTitleRaw.length > 0 ? mainTitleRaw : mangaId
         const titles: string[] = [mainTitle]
 
         // Alternative: <h5>Alternative:</h5> + <div class="summary-content">
@@ -143,7 +181,11 @@ export class Manga18FXParser {
                 ''
             for (const alt of decodeHTMLEntity(altBlock.trim()).split(/[/,]/)) {
                 const trimmed = alt.trim()
-                if (trimmed && !titles.includes(trimmed)) {
+                if (
+                    trimmed &&
+                    trimmed.length > 1 &&
+                    !titles.includes(trimmed)
+                ) {
                     titles.push(trimmed)
                 }
             }
@@ -166,36 +208,37 @@ export class Manga18FXParser {
         )
 
         // <div class="genres-content"><a ...>Action</a>...</div>
+        // DEFENSIVE: only tags with a real id AND a real, non-empty label.
         const arrayTags: Tag[] = []
         for (const tag of $('div.genres-content a').toArray()) {
-            const label = $(tag).text().trim()
+            const label = decodeHTMLEntity($(tag).text().trim())
             const id = ($(tag).attr('href') ?? '').split('/').pop() ?? ''
-            if (!id || !label) {
+            if (
+                !id ||
+                !label ||
+                label.length < 2 ||
+                label.toLowerCase() === 'genres'
+            ) {
                 continue
             }
-            arrayTags.push({ id, label: decodeHTMLEntity(label) })
+            arrayTags.push({ id, label })
         }
 
         // Cover image: <img class="img-loading" data-src="...">
         const coverImg = $('img.img-loading').first()
-        const image = coverImg.length
-            ? this.imageSrc($, coverImg.get(0) as never)
-            : (images =>
-                  images.find((src) => src && src.length > 0) ?? '')(
-                  (() => {
-                      const imgs: string[] = []
-                      for (const img of $('img').toArray()) {
-                          const parent = $(img).closest('a[href*="/manga/"]')
-                          if (
-                              this.slugFromHref(parent.attr('href') ?? '') ===
-                              mangaId
-                          ) {
-                              imgs.push(this.imageSrc($, img))
-                          }
-                      }
-                      return imgs
-                  })()
-              )
+        let image = ''
+        if (coverImg.length > 0) {
+            image = this.imageSrc($, coverImg.get(0))
+        }
+        if (!image) {
+            for (const img of $('img').toArray()) {
+                const src = this.imageSrc($, img)
+                if (src) {
+                    image = src
+                    break
+                }
+            }
+        }
 
         // Summary: <h2 class="manga-panel-title">... Summary </h2> + <p>
         let description = ''
@@ -211,6 +254,7 @@ export class Manga18FXParser {
                 .join('\n')
         }
         if (!description) {
+            // Fallback: first long <p> on the page
             for (const p of $('p').toArray()) {
                 const text = $(p).text().trim()
                 if (text.length > 80) {
@@ -219,7 +263,8 @@ export class Manga18FXParser {
                 }
             }
         }
-        description = decodeHTMLEntity(description)
+        // DEFENSIVE: desc is always a string, never undefined.
+        description = decodeHTMLEntity(description || 'N/A')
 
         const tagSections: TagSection[] = [
             App.createTagSection({
@@ -233,12 +278,12 @@ export class Manga18FXParser {
             id: mangaId,
             mangaInfo: App.createMangaInfo({
                 titles,
-                image,
+                image: image || '',
                 status: 'Ongoing',
                 author: author || 'Unknown',
                 artist: artist || 'Unknown',
                 tags: tagSections,
-                desc: description || 'N/A'
+                desc: description
             })
         })
     }
@@ -259,6 +304,7 @@ export class Manga18FXParser {
             const name = decodeHTMLEntity(link.text().trim())
             const timeText = $('span.chapter-time', chapter).text().trim()
 
+            // DEFENSIVE: skip anything without a usable href and name.
             if (!href || !name) {
                 continue
             }
@@ -268,6 +314,9 @@ export class Manga18FXParser {
                 .replace(/^https?:\/\/[^/]+/, '')
                 .split('?')[0]
                 .replace(/\/$/, '')
+            if (!chapterId) {
+                continue
+            }
 
             const numMatch = chapterId.match(/chapter-([0-9.]+)/i)
             const chapterNumber = numMatch?.[1] ? Number(numMatch[1]) : 0
@@ -299,14 +348,19 @@ export class Manga18FXParser {
 
     /**
      * Convert dates such as "28 Nov 26" or "Nov 28, 26"
-     * into seconds since epoch.
+     * into seconds since epoch. Always returns a number.
      */
     parseDate(date: string): number {
-        if (!date) {
+        if (!date || typeof date !== 'string') {
             return 0
         }
         const cleaned = date.replace(/,/g, '').trim()
-        const match = cleaned.match(/([A-Za-z]{3,})\s+(\d{1,2})\s+(\d{2,4})/)
+        if (!cleaned) {
+            return 0
+        }
+        const match = cleaned.match(
+            /([A-Za-z]{3,})\s+(\d{1,2})\s+(\d{2,4})/
+        )
         let normalized = cleaned
         if (match) {
             const [, month, day, year] = match
@@ -335,6 +389,17 @@ export class Manga18FXParser {
             }
         }
 
+        // DEFENSIVE fallback: some chapter pages drop the .page-break
+        // wrappers - grab any image that looks like a real page.
+        if (pages.length === 0) {
+            for (const img of $('div.read-content img').toArray()) {
+                const src = this.imageSrc($, img)
+                if (src) {
+                    pages.push(src)
+                }
+            }
+        }
+
         if (pages.length === 0) {
             throw new Error(
                 `Could not parse any pages for chapter: ${chapterId}`
@@ -351,6 +416,7 @@ export class Manga18FXParser {
     /**
      * Genres for the filter UI, from the site nav:
      * https://manga18fx.com/manga-genre/<slug>
+     * DEFENSIVE: only real id + real label pairs, deduplicated.
      */
     parseTags($: cheerio.CheerioAPI): TagSection[] {
         const seen = new Set<string>()
@@ -359,12 +425,19 @@ export class Manga18FXParser {
         for (const anchor of $('a[href*="/manga-genre/"]').toArray()) {
             const href = $(anchor).attr('href') ?? ''
             const id = href.replace(/\/$/, '').split('/').pop() ?? ''
-            const label = $(anchor).text().trim()
-            if (!id || !label || seen.has(id) || label === 'Genres') {
+            const label = decodeHTMLEntity($(anchor).text().trim())
+
+            if (
+                !id ||
+                !label ||
+                label.length < 2 ||
+                label.toLowerCase() === 'genres' ||
+                seen.has(id)
+            ) {
                 continue
             }
             seen.add(id)
-            tags.push({ id, label: decodeHTMLEntity(label) })
+            tags.push({ id, label })
         }
 
         return [

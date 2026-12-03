@@ -24,7 +24,7 @@ import { Metadata, Source } from './components/Types'
 import { getSourceRequestManager } from './components/SourceRequestManager'
 
 export const Manga18FXInfo: SourceInfo = {
-    version: '1.0.1',
+    version: '1.0.2',
     name: 'Manga18FX',
     description: 'Extension that pulls manga from manga18fx.com.',
     author: 'YourName',
@@ -32,22 +32,20 @@ export const Manga18FXInfo: SourceInfo = {
     icon: 'icon.png',
     contentRating: ContentRating.ADULT,
     websiteBaseURL: `${Configuration.baseUrl}/`,
+    // NOTE: CLOUDFLARE_BYPASS_REQUIRED removed - the site is not behind a
+    // Cloudflare challenge, and the app expects a method name we don't have.
     intents:
         SourceIntents.MANGA_CHAPTERS |
-        SourceIntents.HOMEPAGE_SECTIONS |
-        SourceIntents.CLOUDFLARE_BYPASS_REQUIRED,
+        SourceIntents.HOMEPAGE_SECTIONS,
     sourceTags: []
 }
 
-export class Manga18FX extends Configuration implements Source {
-    requestManager: RequestManager
+export class Manga18FX implements Source {
+    requestManager: RequestManager = getSourceRequestManager(
+        Configuration.baseUrl
+    )
     stateManager = App.createSourceStateManager()
     parser = new Manga18FXParser()
-
-    constructor() {
-        super()
-        this.requestManager = getSourceRequestManager(Configuration.baseUrl)
-    }
 
     mangaUrl(mangaId: string): string {
         return `${Configuration.baseUrl}/${Configuration.directoryPath}/${mangaId}`
@@ -58,60 +56,58 @@ export class Manga18FX extends Configuration implements Source {
     }
 
     async getMangaDetails(mangaId: string): Promise<SourceManga> {
-        const request = App.createRequest({
-            url: this.mangaUrl(mangaId),
-            method: 'GET'
-        })
-
-        const response = await this.requestManager.schedule(request, 1)
+        const response = await this.requestManager.schedule(
+            App.createRequest({ url: this.mangaUrl(mangaId), method: 'GET' }),
+            1
+        )
         this.checkResponseError(response)
-        const $ = cheerio.load(response.data as string)
-
-        return this.parser.parseMangaDetails($, mangaId)
+        return this.parser.parseMangaDetails(
+            cheerio.load(response.data as string),
+            mangaId
+        )
     }
 
     async getChapters(mangaId: string): Promise<Chapter[]> {
-        const request = App.createRequest({
-            url: this.mangaUrl(mangaId),
-            method: 'GET'
-        })
-
-        const response = await this.requestManager.schedule(request, 1)
+        const response = await this.requestManager.schedule(
+            App.createRequest({ url: this.mangaUrl(mangaId), method: 'GET' }),
+            1
+        )
         this.checkResponseError(response)
-        const $ = cheerio.load(response.data as string)
-
-        return this.parser.parseChapterList($, mangaId)
+        return this.parser.parseChapterList(
+            cheerio.load(response.data as string),
+            mangaId
+        )
     }
 
     async getChapterDetails(
         mangaId: string,
         chapterId: string
     ): Promise<ChapterDetails> {
-        // chapterId is a full path: /manga/<slug>/chapter-<n>
         const url = chapterId.startsWith('http')
             ? chapterId
             : `${Configuration.baseUrl}${chapterId}`
-
-        const request = App.createRequest({ url, method: 'GET' })
-
-        const response = await this.requestManager.schedule(request, 1)
+        const response = await this.requestManager.schedule(
+            App.createRequest({ url, method: 'GET' }),
+            1
+        )
         this.checkResponseError(response)
-        const $ = cheerio.load(response.data as string)
-
-        return this.parser.parseChapterDetails($, mangaId, chapterId)
+        return this.parser.parseChapterDetails(
+            cheerio.load(response.data as string),
+            mangaId,
+            chapterId
+        )
     }
 
     async getSearchTags(): Promise<TagSection[]> {
-        const request = App.createRequest({
-            url: `${Configuration.baseUrl}/`,
-            method: 'GET'
-        })
-
-        const response = await this.requestManager.schedule(request, 1)
+        const response = await this.requestManager.schedule(
+            App.createRequest({
+                url: `${Configuration.baseUrl}/`,
+                method: 'GET'
+            }),
+            1
+        )
         this.checkResponseError(response)
-        const $ = cheerio.load(response.data as string)
-
-        return this.parser.parseTags($)
+        return this.parser.parseTags(cheerio.load(response.data as string))
     }
 
     async getSearchResults(
@@ -140,13 +136,14 @@ export class Manga18FX extends Configuration implements Source {
             throw new Error('No search query or genre provided!')
         }
 
-        const request = App.createRequest({ url, method: 'GET' })
-        const response = await this.requestManager.schedule(request, 1)
+        const response = await this.requestManager.schedule(
+            App.createRequest({ url, method: 'GET' }),
+            1
+        )
         this.checkResponseError(response)
         const $ = cheerio.load(response.data as string)
 
         let items: PartialSourceManga[] = this.parser.parseCards($)
-
         if (query?.title) {
             const needle = query.title.toLowerCase().trim()
             items = items.filter(
@@ -154,19 +151,16 @@ export class Manga18FX extends Configuration implements Source {
             )
         }
 
-        const nextMetadata: Metadata | undefined =
-            items.length > 0 ? { page: page + 1 } : undefined
-
         return App.createPagedResults({
             results: items,
-            metadata: nextMetadata
+            metadata: items.length > 0 ? { page: page + 1 } : undefined
         })
     }
 
     async getHomePageSections(
         sectionCallback: (section: HomeSection) => void
     ): Promise<void> {
-        const sections: { id: string; title: string; url: string }[] = [
+        const sections = [
             {
                 id: 'latest_updates',
                 title: 'Latest Manga Updates',
@@ -212,7 +206,6 @@ export class Manga18FX extends Configuration implements Source {
                     })
             )
         }
-
         await Promise.allSettled(promises)
     }
 
@@ -220,42 +213,28 @@ export class Manga18FX extends Configuration implements Source {
         homepageSectionId: string,
         _metadata?: Metadata
     ): Promise<PagedResults> {
-        if (homepageSectionId === 'hot_manga') {
-            const request = App.createRequest({
-                url: `${Configuration.baseUrl}/hot-manga`,
-                method: 'GET'
-            })
-            const response = await this.requestManager.schedule(request, 1)
-            this.checkResponseError(response)
-            const $ = cheerio.load(response.data as string)
-            return App.createPagedResults({
-                results: this.parser.parseCards($)
-            })
-        }
-
-        if (homepageSectionId === 'latest_updates') {
-            const request = App.createRequest({
-                url: `${Configuration.baseUrl}/`,
-                method: 'GET'
-            })
-            const response = await this.requestManager.schedule(request, 1)
-            this.checkResponseError(response)
-            const $ = cheerio.load(response.data as string)
-            return App.createPagedResults({
-                results: this.parser.parseCards($)
-            })
-        }
-
-        throw new Error(`Invalid homepageSectionId: ${homepageSectionId}`)
+        const url =
+            homepageSectionId === 'hot_manga'
+                ? `${Configuration.baseUrl}/hot-manga`
+                : `${Configuration.baseUrl}/`
+        const response = await this.requestManager.schedule(
+            App.createRequest({ url, method: 'GET' }),
+            1
+        )
+        this.checkResponseError(response)
+        return App.createPagedResults({
+            results: this.parser.parseCards(
+                cheerio.load(response.data as string)
+            )
+        })
     }
 
     async getCloudflareBypassRequestAsync(): Promise<Request> {
         this.requestManager?.cookieStore?.getAllCookies().forEach((cookie) => {
             this.requestManager?.cookieStore?.removeCookie(cookie)
         })
-
         return App.createRequest({
-            url: `${Configuration.bypassPage}`,
+            url: `${Configuration.baseUrl}/`,
             method: 'GET',
             headers: {
                 referer: `${Configuration.baseUrl}/`,
@@ -265,12 +244,17 @@ export class Manga18FX extends Configuration implements Source {
         })
     }
 
+    // The app calls this name (without "Async") - alias it so both work.
+    async getCloudflareBypassRequest(): Promise<Request> {
+        return this.getCloudflareBypassRequestAsync()
+    }
+
     checkResponseError(response: Response): void {
         switch (response.status) {
             case 403:
             case 503:
                 throw new Error(
-                    'CLOUDFLARE BYPASS ERROR:\nPlease open the source in Paperback and press the cloud icon to bypass Cloudflare.'
+                    'CLOUDFLARE BYPASS ERROR:\nPlease retry in a moment.'
                 )
             case 404:
                 throw new Error(

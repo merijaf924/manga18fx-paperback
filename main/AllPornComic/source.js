@@ -764,7 +764,7 @@ var _Sources = (() => {
   var BASE = "https://allporncomic.com";
   var PATH = "/porncomic";
   var AllPornComicInfo = {
-    version: "1.0.0",
+    version: "1.0.1",
     name: "AllPornComic",
     description: "Extension that pulls comics from allporncomic.com.",
     author: "YourName",
@@ -804,7 +804,7 @@ var _Sources = (() => {
         return "";
       }
       const clean = href.split("?")[0]?.replace(/\/$/, "") ?? "";
-      const parts = clean.split("/").filter((x) => x.length > 0);
+      const parts = clean.replace(/^https?:\/\/[^/]+/, "").split("/").filter((x) => x.length > 0);
       if (parts.length === 2 && parts[0] === "porncomic") {
         return parts[1] ?? "";
       }
@@ -832,10 +832,18 @@ var _Sources = (() => {
       }
       return this.absoluteImage(src);
     }
-    // ---------- card parsing (/porncomic/ + /porncomic/page/N/) ----------
+    // ---------- card parsing ----------
+    /**
+     * Madara cards are TWO separate <a> tags per comic:
+     *   1. cover:  <a href=".../porncomic/<slug>/"><img ...></a>
+     *   2. title:  <a href=".../porncomic/<slug>/">Title</a>
+     *              (often wrapping a heading)
+     * Collect covers and titles per slug independently, then merge.
+     */
     parseCards(html) {
-      const results = [];
-      const seen = /* @__PURE__ */ new Set();
+      const covers = {};
+      const titles = {};
+      const order = [];
       const anchors = html.match(
         /<a\b[^>]*href="[^"]*\/porncomic\/[^"]+"[^>]*>[\s\S]*?<\/a>/gi
       ) ?? [];
@@ -844,25 +852,43 @@ var _Sources = (() => {
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
         const href = this.getAttr(openTag, "href");
         const slug = this.comicSlugFromHref(href);
-        if (!slug || seen.has(slug)) {
+        if (!slug) {
           continue;
         }
-        seen.add(slug);
         const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
-        let title = this.getAttr(openTag, "title");
-        if (!title) {
-          title = this.stripTags(inner);
+        if (!covers[slug]) {
+          const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
+          const image = this.imageSrcFromTag(imgTag);
+          if (image) {
+            covers[slug] = image;
+          }
         }
-        if (!title || title.length < 2) {
+        if (!titles[slug]) {
+          let title = this.stripTags(
+            inner.match(
+              /<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i
+            )?.[1] ?? ""
+          ) || this.getAttr(openTag, "title") || this.stripTags(inner);
+          title = this.decodeEntities(title);
+          if (title && title.length >= 2) {
+            titles[slug] = title;
+          }
+        }
+        if (!order.includes(slug)) {
+          order.push(slug);
+        }
+      }
+      const results = [];
+      for (const slug of order) {
+        const title = titles[slug];
+        if (!title) {
           continue;
         }
-        const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
-        const image = this.imageSrcFromTag(imgTag);
         results.push(
           App.createPartialSourceManga({
             mangaId: slug,
-            title: this.decodeEntities(title),
-            image,
+            title,
+            image: covers[slug] ?? "",
             subtitle: ""
           })
         );
@@ -885,23 +911,21 @@ var _Sources = (() => {
       const html = response.data;
       const title = this.stripTags(
         html.match(
-          /<div[^>]*class="[^"]*post-title[^"]*"[^>]*>\s*<h1[^>]*>([\s\S]*?)<\/h1>/i
-        )?.[1] ?? html.match(
-          /<div[^>]*class="[^"]*post-title[^"]*"[^>]*>\s*<h3[^>]*>([\s\S]*?)<\/h3>/i
+          /<div[^>]*class="[^"]*post-title[^"]*"[^>]*>\s*<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i
         )?.[1] ?? html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? ""
       ) || mangaId;
       const tags = [];
       const seenGenres = /* @__PURE__ */ new Set();
       for (const block of html.match(
-        /<a\b[^>]*genre[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*href="[^"]*(?:-genre|\/genre\/)[^"]*"[^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
         const label = this.stripTags(
           block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
         );
-        const id = label.toLowerCase();
-        if (label && label.length > 1 && label.length < 25 && !seenGenres.has(id)) {
-          seenGenres.add(id);
-          tags.push(App.createTag({ id, label }));
+        const lower = label.toLowerCase();
+        if (label && label.length > 1 && label.length < 25 && !seenGenres.has(lower) && lower !== "all genres" && lower !== "genres") {
+          seenGenres.add(lower);
+          tags.push(App.createTag({ id: lower, label }));
         }
       }
       let desc = "";
@@ -924,21 +948,22 @@ var _Sources = (() => {
       const coverBlock = html.match(
         /<div[^>]*class="[^"]*summary_image[^"]*"[\s\S]{0,3000}?<\/div>/i
       )?.[0] ?? "";
-      const coverTag = coverBlock.match(/<img\b[^>]*>/i)?.[0] ?? "";
-      image = this.imageSrcFromTag(coverTag);
+      image = this.imageSrcFromTag(
+        coverBlock.match(/<img\b[^>]*>/i)?.[0] ?? ""
+      );
       const tagSections = [
         App.createTagSection({ id: "0", label: "genres", tags })
       ];
       return App.createSourceManga({
         id: mangaId,
         mangaInfo: App.createMangaInfo({
-          titles: [title],
+          titles: [this.decodeEntities(title)],
           image,
           status: "Ongoing",
           author: "Unknown",
           artist: "Unknown",
           tags: tagSections,
-          desc: desc || "N/A"
+          desc: this.decodeEntities(desc) || "N/A"
         })
       });
     }
@@ -969,8 +994,11 @@ var _Sources = (() => {
           continue;
         }
         const clean = href.split("?")[0].replace(/\/$/, "");
-        const parts = clean.split("/").filter((x) => x.length > 0);
-        if (parts.length !== 3 || parts[0] !== "porncomic" || (parts[1] ?? "") !== mangaId) {
+        const parts = clean.replace(/^https?:\/\/[^/]+/, "").split("/").filter((x) => x.length > 0);
+        if (parts.length !== 3) {
+          continue;
+        }
+        if (parts[0] !== "porncomic" || (parts[1] ?? "") !== mangaId) {
           continue;
         }
         const id = `/${parts[0]}/${parts[1]}/${parts[2]}`;
@@ -991,12 +1019,9 @@ var _Sources = (() => {
           if (leading?.[1]) {
             num = leading[1];
           } else {
-            const chHref = (parts[2] ?? "").match(
+            num = (parts[2] ?? "").match(
               /chapter-([0-9]+(?:\.[0-9]+)?)/i
-            );
-            if (chHref?.[1]) {
-              num = chHref[1];
-            }
+            )?.[1] ?? "";
           }
         }
         chapters.push({
@@ -1035,27 +1060,28 @@ var _Sources = (() => {
         1
       );
       this.checkResponseError(response);
-      const html = response.data;
-      const pages = [];
-      const blocks = [
-        // Madara reader content block
-        ...html.match(
-          /class="[^"]*reading-content[^"]*"[\s\S]*?<\/div>/i
-        ) ?? []
-      ];
-      let readerHtml = blocks[0] ?? "";
-      if (!readerHtml) {
-        readerHtml = html.match(
-          /class="[^"]*entry-content[^"]*"[\s\S]{0,200000}?<\/div>/i
-        )?.[0] ?? html;
+      let html = response.data;
+      const relIdx = html.search(
+        /class="[^"]*(?:related|recommend)[^"]*"/i
+      );
+      if (relIdx > 0) {
+        html = html.slice(0, relIdx);
       }
-      for (const imgTag of readerHtml.match(
-        /<img\b[^>]*>/gi
-      ) ?? []) {
-        const src = this.imageSrcFromTag(imgTag);
-        if (src && !src.includes("dflazy")) {
-          pages.push(src);
+      const pages = [];
+      const seen = /* @__PURE__ */ new Set();
+      const urls = html.match(
+        /https?:\/\/[^"'\s)]+\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
+      ) ?? [];
+      for (const pageUrl of urls) {
+        const base = this.decodeEntities(pageUrl).replace(
+          /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
+          ""
+        );
+        if (seen.has(base)) {
+          continue;
         }
+        seen.add(base);
+        pages.push(encodeURI(base));
       }
       if (pages.length === 0) {
         throw new Error(
@@ -1077,15 +1103,15 @@ var _Sources = (() => {
       const tags = [];
       const seen = /* @__PURE__ */ new Set();
       for (const block of html.match(
-        /<a\b[^>]*genre[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*href="[^"]*(?:-genre|\/genre\/)[^"]*"[^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
         const label = this.stripTags(
           block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
         );
-        const id = label.toLowerCase();
-        if (label && label.length > 1 && label.length < 25 && !seen.has(id)) {
-          seen.add(id);
-          tags.push(App.createTag({ id, label }));
+        const lower = label.toLowerCase();
+        if (label && label.length > 1 && label.length < 25 && !seen.has(lower) && lower !== "all genres" && lower !== "genres") {
+          seen.add(lower);
+          tags.push(App.createTag({ id: lower, label }));
         }
       }
       return [App.createTagSection({ id: "0", label: "genres", tags })];
@@ -1113,7 +1139,7 @@ var _Sources = (() => {
       sectionCallback(section);
       const response = await this.requestManager.schedule(
         App.createRequest({
-          url: `${BASE}${PATH}/?m_orderby=modified`,
+          url: `${BASE}${PATH}/`,
           method: "GET"
         }),
         1
@@ -1129,7 +1155,7 @@ var _Sources = (() => {
         );
       }
       const page = metadata?.page ?? 1;
-      const url = page === 1 ? `${BASE}${PATH}/?m_orderby=modified` : `${BASE}${PATH}/page/${page}/?m_orderby=modified`;
+      const url = page === 1 ? `${BASE}${PATH}/` : `${BASE}${PATH}/page/${page}/`;
       const response = await this.requestManager.schedule(
         App.createRequest({ url, method: "GET" }),
         1

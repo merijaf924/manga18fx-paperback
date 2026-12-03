@@ -1,0 +1,1121 @@
+"use strict";
+var _Sources = (() => {
+  var __create = Object.create;
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __getProtoOf = Object.getPrototypeOf;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __commonJS = (cb, mod) => function __require() {
+    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  };
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+    // If the importer is in node compatibility mode or this is not an ESM
+    // file that has been converted to a CommonJS file using a Babel-
+    // compatible transform (i.e. "__esModule" has not been set), then set
+    // "default" to the CommonJS "module.exports" for node compatibility.
+    isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+    mod
+  ));
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Exports/DUIBinding.js
+  var require_DUIBinding = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Exports/DUIBinding.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Exports/DUIForm.js
+  var require_DUIForm = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Exports/DUIForm.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Exports/DUIFormRow.js
+  var require_DUIFormRow = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Exports/DUIFormRow.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Exports/DUISection.js
+  var require_DUISection = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Exports/DUISection.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUIButton.js
+  var require_DUIButton = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUIButton.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUIHeader.js
+  var require_DUIHeader = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUIHeader.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUIInputField.js
+  var require_DUIInputField = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUIInputField.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUILabel.js
+  var require_DUILabel = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUILabel.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUILink.js
+  var require_DUILink = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUILink.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUIMultilineLabel.js
+  var require_DUIMultilineLabel = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUIMultilineLabel.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUINavigationButton.js
+  var require_DUINavigationButton = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUINavigationButton.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUIOAuthButton.js
+  var require_DUIOAuthButton = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUIOAuthButton.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUISecureInputField.js
+  var require_DUISecureInputField = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUISecureInputField.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUISelect.js
+  var require_DUISelect = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUISelect.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUIStepper.js
+  var require_DUIStepper = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUIStepper.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUISwitch.js
+  var require_DUISwitch = __commonJS({
+    "node_modules/@paperback/types/lib/generated/DynamicUI/Rows/Exports/DUISwitch.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/ChapterDetails.js
+  var require_ChapterDetails = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/ChapterDetails.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/Chapter.js
+  var require_Chapter = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/Chapter.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/Cookie.js
+  var require_Cookie = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/Cookie.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/HomeSection.js
+  var require_HomeSection = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/HomeSection.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/IconText.js
+  var require_IconText = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/IconText.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/MangaInfo.js
+  var require_MangaInfo = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/MangaInfo.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/MangaProgress.js
+  var require_MangaProgress = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/MangaProgress.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/PartialSourceManga.js
+  var require_PartialSourceManga = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/PartialSourceManga.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/MangaUpdates.js
+  var require_MangaUpdates = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/MangaUpdates.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/PBCanvas.js
+  var require_PBCanvas = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/PBCanvas.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/PBImage.js
+  var require_PBImage = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/PBImage.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/PagedResults.js
+  var require_PagedResults = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/PagedResults.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/RawData.js
+  var require_RawData = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/RawData.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/Request.js
+  var require_Request = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/Request.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/SourceInterceptor.js
+  var require_SourceInterceptor = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/SourceInterceptor.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/RequestManager.js
+  var require_RequestManager = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/RequestManager.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/Response.js
+  var require_Response = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/Response.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/SearchField.js
+  var require_SearchField = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/SearchField.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/SearchRequest.js
+  var require_SearchRequest = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/SearchRequest.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/SourceCookieStore.js
+  var require_SourceCookieStore = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/SourceCookieStore.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/SourceManga.js
+  var require_SourceManga = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/SourceManga.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/SecureStateManager.js
+  var require_SecureStateManager = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/SecureStateManager.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/SourceStateManager.js
+  var require_SourceStateManager = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/SourceStateManager.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/Tag.js
+  var require_Tag = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/Tag.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/TagSection.js
+  var require_TagSection = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/TagSection.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/TrackedMangaChapterReadAction.js
+  var require_TrackedMangaChapterReadAction = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/TrackedMangaChapterReadAction.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/Exports/TrackerActionQueue.js
+  var require_TrackerActionQueue = __commonJS({
+    "node_modules/@paperback/types/lib/generated/Exports/TrackerActionQueue.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/generated/_exports.js
+  var require_exports = __commonJS({
+    "node_modules/@paperback/types/lib/generated/_exports.js"(exports) {
+      "use strict";
+      var __createBinding = exports && exports.__createBinding || (Object.create ? function(o, m, k, k2) {
+        if (k2 === void 0) k2 = k;
+        var desc = Object.getOwnPropertyDescriptor(m, k);
+        if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+          desc = { enumerable: true, get: function() {
+            return m[k];
+          } };
+        }
+        Object.defineProperty(o, k2, desc);
+      } : function(o, m, k, k2) {
+        if (k2 === void 0) k2 = k;
+        o[k2] = m[k];
+      });
+      var __exportStar = exports && exports.__exportStar || function(m, exports2) {
+        for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports2, p)) __createBinding(exports2, m, p);
+      };
+      Object.defineProperty(exports, "__esModule", { value: true });
+      __exportStar(require_DUIBinding(), exports);
+      __exportStar(require_DUIForm(), exports);
+      __exportStar(require_DUIFormRow(), exports);
+      __exportStar(require_DUISection(), exports);
+      __exportStar(require_DUIButton(), exports);
+      __exportStar(require_DUIHeader(), exports);
+      __exportStar(require_DUIInputField(), exports);
+      __exportStar(require_DUILabel(), exports);
+      __exportStar(require_DUILink(), exports);
+      __exportStar(require_DUIMultilineLabel(), exports);
+      __exportStar(require_DUINavigationButton(), exports);
+      __exportStar(require_DUIOAuthButton(), exports);
+      __exportStar(require_DUISecureInputField(), exports);
+      __exportStar(require_DUISelect(), exports);
+      __exportStar(require_DUIStepper(), exports);
+      __exportStar(require_DUISwitch(), exports);
+      __exportStar(require_ChapterDetails(), exports);
+      __exportStar(require_Chapter(), exports);
+      __exportStar(require_Cookie(), exports);
+      __exportStar(require_HomeSection(), exports);
+      __exportStar(require_IconText(), exports);
+      __exportStar(require_MangaInfo(), exports);
+      __exportStar(require_MangaProgress(), exports);
+      __exportStar(require_PartialSourceManga(), exports);
+      __exportStar(require_MangaUpdates(), exports);
+      __exportStar(require_PBCanvas(), exports);
+      __exportStar(require_PBImage(), exports);
+      __exportStar(require_PagedResults(), exports);
+      __exportStar(require_RawData(), exports);
+      __exportStar(require_Request(), exports);
+      __exportStar(require_SourceInterceptor(), exports);
+      __exportStar(require_RequestManager(), exports);
+      __exportStar(require_Response(), exports);
+      __exportStar(require_SearchField(), exports);
+      __exportStar(require_SearchRequest(), exports);
+      __exportStar(require_SourceCookieStore(), exports);
+      __exportStar(require_SourceManga(), exports);
+      __exportStar(require_SecureStateManager(), exports);
+      __exportStar(require_SourceStateManager(), exports);
+      __exportStar(require_Tag(), exports);
+      __exportStar(require_TagSection(), exports);
+      __exportStar(require_TrackedMangaChapterReadAction(), exports);
+      __exportStar(require_TrackerActionQueue(), exports);
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/Source.js
+  var require_Source = __commonJS({
+    "node_modules/@paperback/types/lib/base/Source.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+      exports.urlEncodeObject = exports.convertTime = exports.Source = void 0;
+      var Source = class {
+        constructor(cheerio) {
+          this.cheerio = cheerio;
+        }
+        /**
+         * @deprecated use {@link Source.getSearchResults getSearchResults} instead
+         */
+        searchRequest(query, metadata) {
+          return this.getSearchResults(query, metadata);
+        }
+        /**
+         * @deprecated use {@link Source.getSearchTags} instead
+         */
+        async getTags() {
+          return this.getSearchTags?.();
+        }
+      };
+      exports.Source = Source;
+      function convertTime(timeAgo) {
+        let time;
+        let trimmed = Number((/\d*/.exec(timeAgo) ?? [])[0]);
+        trimmed = trimmed == 0 && timeAgo.includes("a") ? 1 : trimmed;
+        if (timeAgo.includes("minutes")) {
+          time = new Date(Date.now() - trimmed * 6e4);
+        } else if (timeAgo.includes("hours")) {
+          time = new Date(Date.now() - trimmed * 36e5);
+        } else if (timeAgo.includes("days")) {
+          time = new Date(Date.now() - trimmed * 864e5);
+        } else if (timeAgo.includes("year") || timeAgo.includes("years")) {
+          time = new Date(Date.now() - trimmed * 31556952e3);
+        } else {
+          time = new Date(Date.now());
+        }
+        return time;
+      }
+      exports.convertTime = convertTime;
+      function urlEncodeObject(obj) {
+        let ret = {};
+        for (const entry of Object.entries(obj)) {
+          ret[encodeURIComponent(entry[0])] = encodeURIComponent(entry[1]);
+        }
+        return ret;
+      }
+      exports.urlEncodeObject = urlEncodeObject;
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/ByteArray.js
+  var require_ByteArray = __commonJS({
+    "node_modules/@paperback/types/lib/base/ByteArray.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/Badge.js
+  var require_Badge = __commonJS({
+    "node_modules/@paperback/types/lib/base/Badge.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+      exports.BadgeColor = void 0;
+      var BadgeColor;
+      (function(BadgeColor2) {
+        BadgeColor2["BLUE"] = "default";
+        BadgeColor2["GREEN"] = "success";
+        BadgeColor2["GREY"] = "info";
+        BadgeColor2["YELLOW"] = "warning";
+        BadgeColor2["RED"] = "danger";
+      })(BadgeColor = exports.BadgeColor || (exports.BadgeColor = {}));
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/interfaces/ChapterProviding.js
+  var require_ChapterProviding = __commonJS({
+    "node_modules/@paperback/types/lib/base/interfaces/ChapterProviding.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/interfaces/CloudflareBypassRequestProviding.js
+  var require_CloudflareBypassRequestProviding = __commonJS({
+    "node_modules/@paperback/types/lib/base/interfaces/CloudflareBypassRequestProviding.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/interfaces/HomePageSectionsProviding.js
+  var require_HomePageSectionsProviding = __commonJS({
+    "node_modules/@paperback/types/lib/base/interfaces/HomePageSectionsProviding.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/interfaces/MangaProgressProviding.js
+  var require_MangaProgressProviding = __commonJS({
+    "node_modules/@paperback/types/lib/base/interfaces/MangaProgressProviding.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/interfaces/MangaProviding.js
+  var require_MangaProviding = __commonJS({
+    "node_modules/@paperback/types/lib/base/interfaces/MangaProviding.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/interfaces/RequestManagerProviding.js
+  var require_RequestManagerProviding = __commonJS({
+    "node_modules/@paperback/types/lib/base/interfaces/RequestManagerProviding.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/interfaces/SearchResultsProviding.js
+  var require_SearchResultsProviding = __commonJS({
+    "node_modules/@paperback/types/lib/base/interfaces/SearchResultsProviding.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/interfaces/index.js
+  var require_interfaces = __commonJS({
+    "node_modules/@paperback/types/lib/base/interfaces/index.js"(exports) {
+      "use strict";
+      var __createBinding = exports && exports.__createBinding || (Object.create ? function(o, m, k, k2) {
+        if (k2 === void 0) k2 = k;
+        var desc = Object.getOwnPropertyDescriptor(m, k);
+        if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+          desc = { enumerable: true, get: function() {
+            return m[k];
+          } };
+        }
+        Object.defineProperty(o, k2, desc);
+      } : function(o, m, k, k2) {
+        if (k2 === void 0) k2 = k;
+        o[k2] = m[k];
+      });
+      var __exportStar = exports && exports.__exportStar || function(m, exports2) {
+        for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports2, p)) __createBinding(exports2, m, p);
+      };
+      Object.defineProperty(exports, "__esModule", { value: true });
+      __exportStar(require_ChapterProviding(), exports);
+      __exportStar(require_CloudflareBypassRequestProviding(), exports);
+      __exportStar(require_HomePageSectionsProviding(), exports);
+      __exportStar(require_MangaProgressProviding(), exports);
+      __exportStar(require_MangaProviding(), exports);
+      __exportStar(require_RequestManagerProviding(), exports);
+      __exportStar(require_SearchResultsProviding(), exports);
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/SourceInfo.js
+  var require_SourceInfo = __commonJS({
+    "node_modules/@paperback/types/lib/base/SourceInfo.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+      exports.ContentRating = exports.SourceIntents = void 0;
+      var SourceIntents2;
+      (function(SourceIntents3) {
+        SourceIntents3[SourceIntents3["MANGA_CHAPTERS"] = 1] = "MANGA_CHAPTERS";
+        SourceIntents3[SourceIntents3["MANGA_TRACKING"] = 2] = "MANGA_TRACKING";
+        SourceIntents3[SourceIntents3["HOMEPAGE_SECTIONS"] = 4] = "HOMEPAGE_SECTIONS";
+        SourceIntents3[SourceIntents3["COLLECTION_MANAGEMENT"] = 8] = "COLLECTION_MANAGEMENT";
+        SourceIntents3[SourceIntents3["CLOUDFLARE_BYPASS_REQUIRED"] = 16] = "CLOUDFLARE_BYPASS_REQUIRED";
+        SourceIntents3[SourceIntents3["SETTINGS_UI"] = 32] = "SETTINGS_UI";
+      })(SourceIntents2 = exports.SourceIntents || (exports.SourceIntents = {}));
+      var ContentRating2;
+      (function(ContentRating3) {
+        ContentRating3["EVERYONE"] = "EVERYONE";
+        ContentRating3["MATURE"] = "MATURE";
+        ContentRating3["ADULT"] = "ADULT";
+      })(ContentRating2 = exports.ContentRating || (exports.ContentRating = {}));
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/HomeSectionType.js
+  var require_HomeSectionType = __commonJS({
+    "node_modules/@paperback/types/lib/base/HomeSectionType.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+      exports.HomeSectionType = void 0;
+      var HomeSectionType;
+      (function(HomeSectionType2) {
+        HomeSectionType2["singleRowNormal"] = "singleRowNormal";
+        HomeSectionType2["singleRowLarge"] = "singleRowLarge";
+        HomeSectionType2["doubleRow"] = "doubleRow";
+        HomeSectionType2["featured"] = "featured";
+      })(HomeSectionType = exports.HomeSectionType || (exports.HomeSectionType = {}));
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/PaperbackExtensionBase.js
+  var require_PaperbackExtensionBase = __commonJS({
+    "node_modules/@paperback/types/lib/base/PaperbackExtensionBase.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/base/index.js
+  var require_base = __commonJS({
+    "node_modules/@paperback/types/lib/base/index.js"(exports) {
+      "use strict";
+      var __createBinding = exports && exports.__createBinding || (Object.create ? function(o, m, k, k2) {
+        if (k2 === void 0) k2 = k;
+        var desc = Object.getOwnPropertyDescriptor(m, k);
+        if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+          desc = { enumerable: true, get: function() {
+            return m[k];
+          } };
+        }
+        Object.defineProperty(o, k2, desc);
+      } : function(o, m, k, k2) {
+        if (k2 === void 0) k2 = k;
+        o[k2] = m[k];
+      });
+      var __exportStar = exports && exports.__exportStar || function(m, exports2) {
+        for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports2, p)) __createBinding(exports2, m, p);
+      };
+      Object.defineProperty(exports, "__esModule", { value: true });
+      __exportStar(require_Source(), exports);
+      __exportStar(require_ByteArray(), exports);
+      __exportStar(require_Badge(), exports);
+      __exportStar(require_interfaces(), exports);
+      __exportStar(require_SourceInfo(), exports);
+      __exportStar(require_HomeSectionType(), exports);
+      __exportStar(require_PaperbackExtensionBase(), exports);
+    }
+  });
+
+  // node_modules/@paperback/types/lib/compat/DyamicUI.js
+  var require_DyamicUI = __commonJS({
+    "node_modules/@paperback/types/lib/compat/DyamicUI.js"(exports) {
+      "use strict";
+      Object.defineProperty(exports, "__esModule", { value: true });
+    }
+  });
+
+  // node_modules/@paperback/types/lib/index.js
+  var require_lib = __commonJS({
+    "node_modules/@paperback/types/lib/index.js"(exports) {
+      "use strict";
+      var __createBinding = exports && exports.__createBinding || (Object.create ? function(o, m, k, k2) {
+        if (k2 === void 0) k2 = k;
+        var desc = Object.getOwnPropertyDescriptor(m, k);
+        if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+          desc = { enumerable: true, get: function() {
+            return m[k];
+          } };
+        }
+        Object.defineProperty(o, k2, desc);
+      } : function(o, m, k, k2) {
+        if (k2 === void 0) k2 = k;
+        o[k2] = m[k];
+      });
+      var __exportStar = exports && exports.__exportStar || function(m, exports2) {
+        for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports2, p)) __createBinding(exports2, m, p);
+      };
+      Object.defineProperty(exports, "__esModule", { value: true });
+      __exportStar(require_exports(), exports);
+      __exportStar(require_base(), exports);
+      __exportStar(require_DyamicUI(), exports);
+    }
+  });
+
+  // src/FreeAdultComix/FreeAdultComix.ts
+  var FreeAdultComix_exports = {};
+  __export(FreeAdultComix_exports, {
+    FreeAdultComix: () => FreeAdultComix,
+    FreeAdultComixInfo: () => FreeAdultComixInfo
+  });
+  var import_types = __toESM(require_lib());
+
+  // src/Manga18FX/components/SourceRequestManager.ts
+  var getSourceRequestManager = (sourceUrl) => {
+    const self = App.createRequestManager({
+      requestsPerSecond: 3,
+      requestTimeout: 2e4,
+      interceptor: {
+        interceptRequest: async (request) => {
+          request.headers = {
+            ...request.headers ?? {},
+            ...{
+              "user-agent": await self.getDefaultUserAgent(),
+              // Referer is required so images hosted on
+              // img01.manga18fx.com load correctly.
+              referer: `${sourceUrl}/`,
+              origin: sourceUrl
+            }
+          };
+          request.url = request.url.replace(/^http:/, "https:");
+          return request;
+        },
+        interceptResponse: async (response) => {
+          if (response.headers.location) {
+            response.headers.location = response.headers.location.replace(/^http:/, "https:");
+          }
+          return response;
+        }
+      }
+    });
+    return self;
+  };
+
+  // src/FreeAdultComix/FreeAdultComix.ts
+  var BASE = "https://freeadultcomix.com";
+  var FreeAdultComixInfo = {
+    version: "1.0.0",
+    name: "FreeAdultComix",
+    description: "Extension that pulls comics from freeadultcomix.com.",
+    author: "YourName",
+    authorWebsite: "https://github.com/merijaf924",
+    icon: "icon.png",
+    contentRating: import_types.ContentRating.ADULT,
+    websiteBaseURL: `${BASE}/`,
+    intents: import_types.SourceIntents.MANGA_CHAPTERS | import_types.SourceIntents.HOMEPAGE_SECTIONS,
+    sourceTags: []
+  };
+  var FreeAdultComix = class {
+    constructor() {
+      this.requestManager = getSourceRequestManager(BASE);
+      this.stateManager = App.createSourceStateManager();
+    }
+    // ---------- tiny HTML helpers (no cheerio) ----------
+    decodeEntities(input) {
+      return input.replace(
+        /&#x([0-9a-f]+);/gi,
+        (_m, h) => String.fromCharCode(parseInt(h, 16))
+      ).replace(
+        /&#(\d+);/g,
+        (_m, d) => String.fromCharCode(parseInt(d, 10))
+      ).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ").trim();
+    }
+    stripTags(input) {
+      return this.decodeEntities(
+        input.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")
+      );
+    }
+    getAttr(tag, name) {
+      const m = tag.match(new RegExp(name + '\\s*=\\s*"([^"]*)"', "i"));
+      return m?.[1] ?? "";
+    }
+    /**
+     * A comic post slug is any single path segment on the site:
+     * freeadultcomix.com/<slug>/ (e.g. "joana-a-good-mom-by-nandof").
+     * Exclude known non-comic paths (category/tag/page/etc).
+     */
+    postSlugFromHref(href) {
+      if (!href || typeof href !== "string") {
+        return "";
+      }
+      if (!href.includes("freeadultcomix.com") && !href.startsWith("/")) {
+        return "";
+      }
+      const clean = href.split("?")[0]?.replace(/\/$/, "") ?? "";
+      const parts = clean.replace(/^https?:\/\/[^/]+/, "").split("/").filter((x) => x.length > 0);
+      if (parts.length !== 1) {
+        return "";
+      }
+      const slug = parts[0] ?? "";
+      const banned = [
+        "category",
+        "tag",
+        "page",
+        "wp-content",
+        "wp-admin",
+        "wp-login",
+        "author",
+        "feed",
+        "search",
+        "about",
+        "contact",
+        "privacy-policy",
+        "dmca",
+        "tag",
+        "home"
+      ];
+      if (banned.includes(slug.toLowerCase())) {
+        return "";
+      }
+      return slug;
+    }
+    absoluteImage(src) {
+      if (!src) {
+        return "";
+      }
+      let full = src;
+      if (full.startsWith("//")) {
+        full = "https:" + full;
+      } else if (!full.startsWith("http")) {
+        full = BASE + full;
+      }
+      return encodeURI(this.decodeEntities(full));
+    }
+    imageSrcFromTag(imgTag) {
+      if (!imgTag) {
+        return "";
+      }
+      const src = this.getAttr(imgTag, "data-src") || this.getAttr(imgTag, "data-lazy-src") || this.getAttr(imgTag, "data-original") || this.getAttr(imgTag, "src") || this.getAttr(imgTag, "srcset").split(" ")[0] || "";
+      if (!src || src.includes("placeholder") || src.includes("loading") || src.includes(".svg")) {
+        return "";
+      }
+      return this.absoluteImage(src);
+    }
+    // ---------- card parsing (home grid + /page/N/) ----------
+    parseCards(html) {
+      const results = [];
+      const seen = /* @__PURE__ */ new Set();
+      const anchors = html.match(
+        /<a\b[^>]*href="https?:\/\/freeadultcomix\.com\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? [];
+      for (const block of anchors) {
+        const openEnd = block.indexOf(">");
+        const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
+        const href = this.getAttr(openTag, "href");
+        const slug = this.postSlugFromHref(href);
+        if (!slug) {
+          continue;
+        }
+        const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
+        if (!results.some((r) => r.mangaId === slug)) {
+          const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
+          const image = this.imageSrcFromTag(imgTag);
+          let title = this.stripTags(
+            inner.match(/<h2[^>]*>([\s\S]*?)<\/h2>/i)?.[1] ?? ""
+          ) || this.getAttr(openTag, "title") || this.getAttr(imgTag, "alt");
+          if (!title) {
+            const titleMatch = html.match(
+              new RegExp(
+                `<a\\b[^>]*href="[^"]*/${slug}/?"[^>]*>\\s*<h2[^>]*>([\\s\\S]*?)</h2>`,
+                "i"
+              )
+            );
+            title = this.stripTags(titleMatch?.[1] ?? "");
+          }
+          title = this.decodeEntities(title);
+          if (!title || title.length < 2) {
+            continue;
+          }
+          seen.add(slug);
+          results.push(
+            App.createPartialSourceManga({
+              mangaId: slug,
+              title,
+              image,
+              subtitle: ""
+            })
+          );
+        }
+      }
+      return results;
+    }
+    // ---------- source methods ----------
+    async getMangaShareUrl(mangaId) {
+      return `${BASE}/${mangaId}/`;
+    }
+    async getMangaDetails(mangaId) {
+      const response = await this.requestManager.schedule(
+        App.createRequest({
+          url: `${BASE}/${mangaId}/`,
+          method: "GET"
+        }),
+        1
+      );
+      this.checkResponseError(response);
+      const html = response.data;
+      const title = this.stripTags(
+        html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? ""
+      ) || mangaId.replace(/-/g, " ");
+      let desc = "";
+      for (const p of html.match(/<p[^>]*>[\s\S]*?<\/p>/gi) ?? []) {
+        const text = this.stripTags(p);
+        if (text.length > 40 && !text.includes("Categorias")) {
+          desc = text;
+          break;
+        }
+      }
+      let image = "";
+      for (const block of html.match(
+        /\(https?:\/\/freeadultcomix\.com\/wp-content\/uploads\/[^)]*\)/gi
+      ) ?? []) {
+        image = block.replace(/^\(/, "").replace(/\)$/, "");
+        break;
+      }
+      if (!image) {
+        const imgTag = html.match(
+          /<img\b[^>]*src="[^"]*wp-content\/uploads[^"]*"/i
+        )?.[0] ?? "";
+        image = this.imageSrcFromTag(imgTag);
+      }
+      const tags = [];
+      const seenTags = /* @__PURE__ */ new Set();
+      for (const block of html.match(
+        /<a\b[^>]*href="[^"]*\/tag\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? []) {
+        const label = this.stripTags(
+          block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
+        );
+        const id = label.toLowerCase();
+        if (label && label.length > 1 && !seenTags.has(id)) {
+          seenTags.add(id);
+          tags.push(App.createTag({ id, label }));
+        }
+      }
+      const tagSections = [
+        App.createTagSection({ id: "0", label: "tags", tags })
+      ];
+      return App.createSourceManga({
+        id: mangaId,
+        mangaInfo: App.createMangaInfo({
+          titles: [this.decodeEntities(title)],
+          image,
+          status: "Completed",
+          author: "Unknown",
+          artist: "Unknown",
+          tags: tagSections,
+          desc: this.decodeEntities(desc) || "N/A"
+        })
+      });
+    }
+    async getChapters(mangaId) {
+      const chapter = App.createChapter({
+        id: `${mangaId}`,
+        langCode: "en",
+        chapNum: 1,
+        name: "Complete",
+        time: 0,
+        sortingIndex: 0,
+        volume: 0,
+        group: ""
+      });
+      return [chapter];
+    }
+    async getChapterDetails(mangaId, chapterId) {
+      const response = await this.requestManager.schedule(
+        App.createRequest({
+          url: `${BASE}/${mangaId}/`,
+          method: "GET"
+        }),
+        1
+      );
+      this.checkResponseError(response);
+      const html = response.data;
+      const pages = [];
+      const seen = /* @__PURE__ */ new Set();
+      const urls = html.match(
+        /https?:\/\/freeadultcomix\.com\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
+      ) ?? [];
+      for (const url of urls) {
+        const clean = this.decodeEntities(url);
+        if (seen.has(clean)) {
+          continue;
+        }
+        seen.add(clean);
+        pages.push(encodeURI(clean));
+      }
+      if (pages.length === 0) {
+        throw new Error(
+          `Could not parse any pages for: ${mangaId}`
+        );
+      }
+      return App.createChapterDetails({ id: chapterId, mangaId, pages });
+    }
+    async getSearchTags() {
+      const response = await this.requestManager.schedule(
+        App.createRequest({
+          url: `${BASE}/`,
+          method: "GET"
+        }),
+        1
+      );
+      this.checkResponseError(response);
+      const html = response.data;
+      const tags = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const block of html.match(
+        /<a\b[^>]*href="[^"]*\/(?:tag|category)\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? []) {
+        const label = this.stripTags(
+          block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
+        );
+        const id = label.toLowerCase();
+        if (label && label.length > 1 && label.length < 25 && !seen.has(id)) {
+          seen.add(id);
+          tags.push(App.createTag({ id, label }));
+        }
+      }
+      return [App.createTagSection({ id: "0", label: "tags", tags })];
+    }
+    async getSearchResults(query) {
+      const search = encodeURIComponent(query?.title ?? "");
+      const response = await this.requestManager.schedule(
+        App.createRequest({
+          url: `${BASE}/?s=${search}`,
+          method: "GET"
+        }),
+        1
+      );
+      this.checkResponseError(response);
+      const items = this.parseCards(response.data);
+      return App.createPagedResults({ results: items });
+    }
+    async getHomePageSections(sectionCallback) {
+      const section = App.createHomeSection({
+        id: "latest_updates",
+        title: "Latest Comics",
+        containsMoreItems: true,
+        type: "singleRowNormal"
+      });
+      sectionCallback(section);
+      const response = await this.requestManager.schedule(
+        App.createRequest({
+          url: `${BASE}/`,
+          method: "GET"
+        }),
+        1
+      );
+      this.checkResponseError(response);
+      section.items = this.parseCards(response.data);
+      sectionCallback(section);
+    }
+    /**
+     * The red expand-arrow grid. Pages through freeadultcomix.com/page/N/
+     */
+    async getViewMoreItems(homepageSectionId, metadata) {
+      if (homepageSectionId !== "latest_updates") {
+        throw new Error(
+          `Invalid homepageSectionId: ${homepageSectionId}`
+        );
+      }
+      const page = metadata?.page ?? 1;
+      const url = page === 1 ? `${BASE}/` : `${BASE}/page/${page}/`;
+      const response = await this.requestManager.schedule(
+        App.createRequest({ url, method: "GET" }),
+        1
+      );
+      this.checkResponseError(response);
+      const items = this.parseCards(response.data);
+      const nextMetadata = items.length > 0 ? { page: page + 1 } : void 0;
+      return App.createPagedResults({
+        results: items,
+        metadata: nextMetadata
+      });
+    }
+    async getCloudflareBypassRequestAsync() {
+      return App.createRequest({
+        url: `${BASE}/`,
+        method: "GET",
+        headers: { referer: `${BASE}/`, origin: BASE }
+      });
+    }
+    async getCloudflareBypassRequest() {
+      return this.getCloudflareBypassRequestAsync();
+    }
+    checkResponseError(response) {
+      if (response.status === 404) {
+        throw new Error(`Page not found: ${response.request.url}`);
+      }
+    }
+  };
+  return __toCommonJS(FreeAdultComix_exports);
+})();
+this.Sources = _Sources; if (typeof exports === 'object' && typeof module !== 'undefined') {module.exports.Sources = this.Sources;}

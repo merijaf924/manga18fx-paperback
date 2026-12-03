@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const Manga18FXInfo: SourceInfo = {
-    version: '1.0.6',
+    version: '1.0.7',
     name: 'Manga18FX',
     description: 'Extension that pulls manga from manga18fx.com.',
     author: 'YourName',
@@ -116,6 +116,17 @@ export class Manga18FX {
     // ---------- card parsing ----------
 
     parseCards(html: string): PartialSourceManga[] {
+        // The homepage has TWO sections: "HOT MANGA UPDATES" (first in
+        // the HTML) and "LATEST MANGA UPDATES" (second). If the latest
+        // heading exists, throw away everything before it so only the
+        // latest updates are collected - no hot titles mixed in.
+        const latestIdx = html
+            .toUpperCase()
+            .indexOf('LATEST MANGA UPDATES')
+        if (latestIdx >= 0) {
+            html = html.slice(latestIdx)
+        }
+
         const images: Record<string, string> = {}
         const titles: Record<string, string> = {}
         const subtitles: Record<string, string> = {}
@@ -463,7 +474,6 @@ export class Manga18FX {
     async getHomePageSections(
         sectionCallback: (section: HomeSection) => void
     ): Promise<void> {
-        // Single section: Latest Manga Updates
         const section = App.createHomeSection({
             id: 'latest_updates',
             title: 'Latest Manga Updates',
@@ -504,7 +514,6 @@ export class Manga18FX {
         this.checkResponseError(response)
         const items = this.parseCards(response.data as string)
 
-        // Empty page = no more results, stop paging
         const nextMetadata: PageMetadata | undefined =
             items.length > 0 ? { page: page + 1 } : undefined
 

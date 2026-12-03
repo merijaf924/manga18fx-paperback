@@ -763,7 +763,7 @@ var _Sources = (() => {
   // src/Mgeko/Mgeko.ts
   var BASE = "https://www.mgeko.cc";
   var MgekoInfo = {
-    version: "1.0.4",
+    version: "1.0.5",
     name: "Mgeko",
     description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
@@ -831,10 +831,6 @@ var _Sources = (() => {
       }
       return this.absoluteImage(src);
     }
-    /**
-     * Convert mgeko's relative times ("Added 35 minutes",
-     * "1 hour, 24 minutes", "2 years, 4 months") into seconds ago.
-     */
     relativeTimeToSeconds(text) {
       let seconds = 0;
       const hour = 3600;
@@ -873,9 +869,7 @@ var _Sources = (() => {
     }
     /**
      * Parse mgeko's absolute datetimes like
-     * "Dec. 3, 2026, 4:15 a.m." / "Sept. 25, 2025, 1:44 a.m."
-     * / "March 5, 2026, 3:26 a.m." / "Nov. 10, 2022, 4:59 a.m."
-     * into a unix timestamp (seconds). Returns 0 if unparseable.
+     * "Dec. 3, 2026, 4:15 a.m." into a unix timestamp (seconds).
      */
     parseMgekoDate(input) {
       if (!input) {
@@ -960,11 +954,11 @@ var _Sources = (() => {
         if (!title || title.length < 2) {
           continue;
         }
-        let num = text.match(/Chapter\s+([0-9][0-9.\-]*)/i)?.[1] ?? "";
+        let num = inner.match(
+          /chapter-([0-9]+(?:\.[0-9]+)?)/i
+        )?.[1] ?? "";
         if (!num) {
-          num = inner.match(
-            /chapter-([0-9][0-9.\-]*)-eng-li/i
-          )?.[1] ?? "";
+          num = text.match(/Chapter\s+([0-9]+(?:\.[0-9]+)?)/i)?.[1] ?? "";
         }
         const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
         const image = this.imageSrcFromTag(imgTag);
@@ -1091,7 +1085,7 @@ var _Sources = (() => {
       let sortingIndex = 0;
       const seenIds = /* @__PURE__ */ new Set();
       const anchors = html.match(
-        /<a\b[^>]*\/reader\/en\/[^"]*chapter-[0-9.\-]+[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*\/reader\/en\/[^"]*chapter-[0-9][^"]*"[^>]*>[\s\S]*?<\/a>/gi
       ) ?? [];
       for (const block of anchors) {
         const openEnd = block.indexOf(">");
@@ -1100,7 +1094,7 @@ var _Sources = (() => {
         if (!href) {
           continue;
         }
-        const num = href.match(/chapter-([0-9][0-9.\-]*)/i)?.[1];
+        const num = href.match(/chapter-([0-9]+(?:\.[0-9]+)?)/i)?.[1] ?? "";
         if (!num) {
           continue;
         }
@@ -1110,9 +1104,7 @@ var _Sources = (() => {
         }
         seenIds.add(id);
         let time = 0;
-        const datetimeAttr = block.match(
-          /datetime="([^"]+)"/i
-        )?.[1];
+        const datetimeAttr = block.match(/datetime="([^"]+)"/i)?.[1];
         if (datetimeAttr) {
           time = this.parseMgekoDate(
             this.decodeEntities(datetimeAttr)
@@ -1133,7 +1125,8 @@ var _Sources = (() => {
           id,
           langCode: "en",
           chapNum: Number(num) || 0,
-          name: `Chapter ${num}`,
+          // Empty name -> the app shows just "Ch. 5" / "Ch. 6"
+          name: "",
           time,
           sortingIndex,
           volume: 0,
@@ -1266,10 +1259,6 @@ var _Sources = (() => {
       section.items = this.parseUpdateCards(response.data);
       sectionCallback(section);
     }
-    /**
-     * The red expand-arrow grid. Pages through
-     * /jumbo/manga/?results=<N*24>&filter=All
-     */
     async getViewMoreItems(homepageSectionId, metadata) {
       if (homepageSectionId !== "latest_updates") {
         throw new Error(

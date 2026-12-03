@@ -763,7 +763,7 @@ var _Sources = (() => {
   // src/Manga18FX/Manga18FX.ts
   var BASE = "https://manga18fx.com";
   var Manga18FXInfo = {
-    version: "1.0.4",
+    version: "1.0.5",
     name: "Manga18FX",
     description: "Extension that pulls manga from manga18fx.com.",
     author: "YourName",
@@ -779,7 +779,7 @@ var _Sources = (() => {
       this.requestManager = getSourceRequestManager(BASE);
       this.stateManager = App.createSourceStateManager();
     }
-    // ---------- tiny HTML helpers (no cheerio, no html-entities) ----------
+    // ---------- tiny HTML helpers (no cheerio) ----------
     decodeEntities(input) {
       return input.replace(
         /&#x([0-9a-f]+);/gi,
@@ -809,7 +809,26 @@ var _Sources = (() => {
       }
       return "";
     }
-    // ---------- card parsing (works on home / hot / genre / search pages) ----------
+    absoluteImage(src) {
+      if (!src) {
+        return "";
+      }
+      let full = src;
+      if (full.startsWith("//")) {
+        full = "https:" + full;
+      } else if (!full.startsWith("http")) {
+        full = BASE + full;
+      }
+      return encodeURI(this.decodeEntities(full));
+    }
+    imageSrcFromTag(imgTag) {
+      const src = this.getAttr(imgTag, "data-src") || this.getAttr(imgTag, "data-lazy-src") || this.getAttr(imgTag, "data-original") || this.getAttr(imgTag, "src") || this.getAttr(imgTag, "srcset").split(" ")[0] || "";
+      if (!src || src.includes("search-loading")) {
+        return "";
+      }
+      return this.absoluteImage(src);
+    }
+    // ---------- card parsing (home / hot / genre / search pages) ----------
     parseCards(html) {
       const images = {};
       const titles = {};
@@ -823,9 +842,9 @@ var _Sources = (() => {
         if (href.includes("/chapter-")) {
           const parts = href.split("?")[0].replace(/\/$/, "").split("/").filter((x) => x.length > 0);
           const slug2 = parts.length >= 3 && parts[0] === "manga" ? parts[1] ?? "" : "";
-          const label = this.stripTags(inner);
-          if (slug2 && !subtitles[slug2] && label) {
-            subtitles[slug2] = label;
+          const num = href.match(/chapter-([0-9.]+)/i)?.[1];
+          if (slug2 && !subtitles[slug2]) {
+            subtitles[slug2] = num ? `Ch. ${num}` : this.stripTags(inner);
           }
           continue;
         }
@@ -843,15 +862,9 @@ var _Sources = (() => {
         titles[slug] = title;
         const imgTag = inner.match(/<img\b[^>]*>/i)?.[0];
         if (imgTag) {
-          const src = this.getAttr(imgTag, "data-src") || this.getAttr(imgTag, "data-lazy-src") || this.getAttr(imgTag, "src");
-          if (src && !src.includes("search-loading")) {
-            let full = src;
-            if (full.startsWith("//")) {
-              full = "https:" + full;
-            } else if (!full.startsWith("http")) {
-              full = BASE + full;
-            }
-            images[slug] = encodeURI(this.decodeEntities(full));
+          const src = this.imageSrcFromTag(imgTag);
+          if (src && !images[slug]) {
+            images[slug] = src;
           }
         }
       }
@@ -888,12 +901,16 @@ var _Sources = (() => {
       const title = this.stripTags(
         html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? ""
       ) || mangaId;
-      const author = (html.match(/<a\b[^>]*\/manga-author\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi) ?? []).map(
+      const author = (html.match(
+        /<a\b[^>]*\/manga-author\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? []).map(
         (block) => this.stripTags(
           block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
         )
       ).filter((x) => x.length > 0).join(", ");
-      const artist = (html.match(/<a\b[^>]*\/manga-artist\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi) ?? []).map(
+      const artist = (html.match(
+        /<a\b[^>]*\/manga-artist\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? []).map(
         (block) => this.stripTags(
           block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
         )
@@ -903,9 +920,7 @@ var _Sources = (() => {
       )?.[0] ?? "";
       const tags = [];
       const seenGenres = /* @__PURE__ */ new Set();
-      for (const block of genreBlock.match(
-        /<a\b[^>]*>[\s\S]*?<\/a>/gi
-      ) ?? []) {
+      for (const block of genreBlock.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) ?? []) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
         const id = (this.getAttr(openTag, "href") ?? "").replace(/\/$/, "").split("/").pop() ?? "";
@@ -931,19 +946,10 @@ var _Sources = (() => {
           }
         }
       }
-      const coverTag = html.match(/<img\b[^>]*class="[^"]*img-loading[^"]*"[^>]*>/i)?.[0] ?? "";
-      let image = "";
-      if (coverTag) {
-        const src = this.getAttr(coverTag, "data-src") || this.getAttr(coverTag, "src");
-        if (src.startsWith("//")) {
-          image = "https:" + src;
-        } else if (src.startsWith("http")) {
-          image = src;
-        } else if (src) {
-          image = BASE + src;
-        }
-        image = encodeURI(this.decodeEntities(image));
-      }
+      const coverTag = html.match(
+        /<img\b[^>]*class="[^"]*img-loading[^"]*"[^>]*>/i
+      )?.[0] ?? "";
+      const image = this.imageSrcFromTag(coverTag);
       const tagSections = [
         App.createTagSection({ id: "0", label: "genres", tags })
       ];
@@ -972,7 +978,9 @@ var _Sources = (() => {
       const html = response.data;
       const chapters = [];
       let sortingIndex = 0;
-      const anchors = html.match(/<a\b[^>]*\/chapter-[0-9.]+[^>]*>[\s\S]*?<\/a>/gi) ?? [];
+      const anchors = html.match(
+        /<a\b[^>]*\/chapter-[0-9.]+[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? [];
       const seenIds = /* @__PURE__ */ new Set();
       for (const block of anchors) {
         const openEnd = block.indexOf(">");
@@ -1042,7 +1050,9 @@ var _Sources = (() => {
       const html = response.data;
       const tags = [];
       const seen = /* @__PURE__ */ new Set();
-      const anchors = html.match(/<a\b[^>]*\/manga-genre\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi) ?? [];
+      const anchors = html.match(
+        /<a\b[^>]*\/manga-genre\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? [];
       for (const block of anchors) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
@@ -1079,15 +1089,24 @@ var _Sources = (() => {
     }
     async getHomePageSections(sectionCallback) {
       const definitions = [
-        { id: "latest_updates", title: "Latest Manga Updates", url: `${BASE}/` },
-        { id: "hot_manga", title: "Hot Manga", url: `${BASE}/hot-manga` }
+        {
+          id: "latest_updates",
+          title: "Latest Manga Updates",
+          url: `${BASE}/`
+        },
+        {
+          id: "hot_manga",
+          title: "Hot Manga",
+          url: `${BASE}/hot-manga`
+        }
       ];
       const promises = [];
       for (const def of definitions) {
         const section = App.createHomeSection({
           id: def.id,
           title: def.title,
-          containsMoreItems: false,
+          // true = the red expand arrow appears on this section
+          containsMoreItems: true,
           type: "singleRowNormal"
         });
         sectionCallback(section);
@@ -1108,14 +1127,43 @@ var _Sources = (() => {
       }
       await Promise.allSettled(promises);
     }
-    async getViewMoreItems() {
+    /**
+     * The red expand-arrow button opens a full paged grid of the section.
+     * "Latest Manga Updates" pages at manga18fx.com/page/N,
+     * "Hot Manga" is a single page list.
+     */
+    async getViewMoreItems(homepageSectionId, metadata) {
+      const page = metadata?.page ?? 1;
+      let url;
+      let nextMetadata;
+      switch (homepageSectionId) {
+        case "latest_updates": {
+          url = page === 1 ? `${BASE}/` : `${BASE}/page/${page}`;
+          nextMetadata = { page: page + 1 };
+          break;
+        }
+        case "hot_manga": {
+          url = `${BASE}/hot-manga`;
+          nextMetadata = void 0;
+          break;
+        }
+        default:
+          throw new Error(
+            `Invalid homepageSectionId: ${homepageSectionId}`
+          );
+      }
       const response = await this.requestManager.schedule(
-        App.createRequest({ url: `${BASE}/hot-manga`, method: "GET" }),
+        App.createRequest({ url, method: "GET" }),
         1
       );
       this.checkResponseError(response);
+      const items = this.parseCards(response.data);
+      if (items.length === 0) {
+        nextMetadata = void 0;
+      }
       return App.createPagedResults({
-        results: this.parseCards(response.data)
+        results: items,
+        metadata: nextMetadata
       });
     }
     async getCloudflareBypassRequestAsync() {

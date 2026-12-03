@@ -15612,6 +15612,9 @@ var _Sources = (() => {
      * Returns '' for chapter links, genre links, etc.
      */
     slugFromHref(href) {
+      if (!href || typeof href !== "string") {
+        return "";
+      }
       const clean = href.split("?")[0]?.replace(/\/$/, "") ?? "";
       const parts = clean.split("/").filter((x) => x.length > 0);
       if (parts.length === 2 && parts[0] === "manga") {
@@ -15619,19 +15622,43 @@ var _Sources = (() => {
       }
       return "";
     }
+    /**
+     * Never return undefined for an image - always a string (possibly ''),
+     * so the app's type validator never receives an Optional where it
+     * expects a String/IconText.
+     */
     imageSrc($2, img) {
+      if (!img) {
+        return "";
+      }
       const el = $2(img);
       const src = el.attr("data-src") ?? el.attr("data-lazy-src") ?? el.attr("data-cfsrc") ?? el.attr("src") ?? "";
-      if (!src) return "";
+      if (!src || typeof src !== "string") {
+        return "";
+      }
+      if (src.includes("search-loading")) {
+        return "";
+      }
       if (src.startsWith("http")) {
         return encodeURI(decode(src.trim()));
       }
-      return encodeURI(decode(`${Configuration.baseUrl}${src}`));
+      if (src.startsWith("//")) {
+        return encodeURI(
+          decode(`https:${src.trim()}`)
+        );
+      }
+      return encodeURI(
+        decode(`${Configuration.baseUrl}${src}`)
+      );
     }
     /**
      * Layout-independent card parser. Every manga card contains at least
      * one <a href="/manga/<slug>"> link and an <img> with data-src.
-     * Works on homepage, hot-manga, genre pages and search pages alike.
+     *
+     * DEFENSIVE: every field handed to the app is guaranteed to be a
+     * valid string. Items missing a title are skipped entirely so the
+     * app never receives an Optional where it expects a String
+     * (the cause of the "Invalid type for key title/label" rejections).
      */
     parseCards($2) {
       const images = {};
@@ -15644,7 +15671,7 @@ var _Sources = (() => {
           continue;
         }
         const src = this.imageSrc($2, img);
-        if (src && !images[slug] && !src.includes("search-loading")) {
+        if (src && !images[slug]) {
           images[slug] = src;
         }
       }
@@ -15656,9 +15683,10 @@ var _Sources = (() => {
         const titleAttr = $2(anchor).attr("title")?.trim() ?? "";
         const text3 = $2(anchor).text().trim();
         const candidate = titleAttr || text3;
-        if (candidate && !titles[slug] && candidate.length > 1 && !candidate.toLowerCase().startsWith("read ")) {
-          titles[slug] = decode(candidate);
+        if (!candidate || candidate.length < 2 || titles[slug] || candidate.toLowerCase().startsWith("read ") || candidate === "18+" || candidate.toLowerCase() === "manga" || candidate.toLowerCase() === "genres") {
+          continue;
         }
+        titles[slug] = decode(candidate);
       }
       for (const anchor of $2('a[href*="/chapter-"]').toArray()) {
         const href = $2(anchor).attr("href") ?? "";
@@ -15668,13 +15696,13 @@ var _Sources = (() => {
           continue;
         }
         const label = $2(anchor).text().trim();
-        if (label) {
+        if (label && label.length > 1) {
           subtitles[slug] = decode(label);
         }
       }
       const results = [];
       for (const [slug, title] of Object.entries(titles)) {
-        if (!slug || !title) {
+        if (!slug || !title || title.trim().length < 2) {
           continue;
         }
         results.push(
@@ -15689,18 +15717,20 @@ var _Sources = (() => {
       return results;
     }
     /**
-     * Manga details page parser. Selectors match the provided HTML
-     * snippets exactly (h1, .author-content, .genres-content, etc).
+     * Manga details page parser. Selectors match the site's HTML:
+     * h1 title, .author-content, .genres-content, img.img-loading,
+     * h2.manga-panel-title "Summary" + <p>.
      */
     parseMangaDetails($2, mangaId) {
-      const mainTitle = decode($2("h1").first().text().trim());
+      const mainTitleRaw = decode($2("h1").first().text().trim());
+      const mainTitle = mainTitleRaw.length > 0 ? mainTitleRaw : mangaId;
       const titles = [mainTitle];
       const altHeading = $2("h5").toArray().find((el) => $2(el).text().toLowerCase().includes("alternative"));
       if (altHeading) {
         const altBlock = $2(altHeading).next("div.summary-content").text() ?? $2(altHeading).parent().find("div.summary-content").first().text() ?? "";
         for (const alt of decode(altBlock.trim()).split(/[/,]/)) {
           const trimmed = alt.trim();
-          if (trimmed && !titles.includes(trimmed)) {
+          if (trimmed && trimmed.length > 1 && !titles.includes(trimmed)) {
             titles.push(trimmed);
           }
         }
@@ -15713,26 +15743,27 @@ var _Sources = (() => {
       );
       const arrayTags = [];
       for (const tag of $2("div.genres-content a").toArray()) {
-        const label = $2(tag).text().trim();
+        const label = decode($2(tag).text().trim());
         const id = ($2(tag).attr("href") ?? "").split("/").pop() ?? "";
-        if (!id || !label) {
+        if (!id || !label || label.length < 2 || label.toLowerCase() === "genres") {
           continue;
         }
-        arrayTags.push({ id, label: decode(label) });
+        arrayTags.push({ id, label });
       }
       const coverImg = $2("img.img-loading").first();
-      const image = coverImg.length ? this.imageSrc($2, coverImg.get(0)) : ((images) => images.find((src) => src && src.length > 0) ?? "")(
-        (() => {
-          const imgs = [];
-          for (const img of $2("img").toArray()) {
-            const parent2 = $2(img).closest('a[href*="/manga/"]');
-            if (this.slugFromHref(parent2.attr("href") ?? "") === mangaId) {
-              imgs.push(this.imageSrc($2, img));
-            }
+      let image = "";
+      if (coverImg.length > 0) {
+        image = this.imageSrc($2, coverImg.get(0));
+      }
+      if (!image) {
+        for (const img of $2("img").toArray()) {
+          const src = this.imageSrc($2, img);
+          if (src) {
+            image = src;
+            break;
           }
-          return imgs;
-        })()
-      );
+        }
+      }
       let description = "";
       const summaryHeading = $2("h2.manga-panel-title").toArray().find((el) => $2(el).text().toLowerCase().includes("summary"));
       if (summaryHeading) {
@@ -15747,7 +15778,7 @@ var _Sources = (() => {
           }
         }
       }
-      description = decode(description);
+      description = decode(description || "N/A");
       const tagSections = [
         App.createTagSection({
           id: "0",
@@ -15759,12 +15790,12 @@ var _Sources = (() => {
         id: mangaId,
         mangaInfo: App.createMangaInfo({
           titles,
-          image,
+          image: image || "",
           status: "Ongoing",
           author: author || "Unknown",
           artist: artist || "Unknown",
           tags: tagSections,
-          desc: description || "N/A"
+          desc: description
         })
       });
     }
@@ -15786,6 +15817,9 @@ var _Sources = (() => {
           continue;
         }
         const chapterId = href.replace(/^https?:\/\/[^/]+/, "").split("?")[0].replace(/\/$/, "");
+        if (!chapterId) {
+          continue;
+        }
         const numMatch = chapterId.match(/chapter-([0-9.]+)/i);
         const chapterNumber = numMatch?.[1] ? Number(numMatch[1]) : 0;
         chapters.push({
@@ -15810,14 +15844,19 @@ var _Sources = (() => {
     }
     /**
      * Convert dates such as "28 Nov 26" or "Nov 28, 26"
-     * into seconds since epoch.
+     * into seconds since epoch. Always returns a number.
      */
     parseDate(date) {
-      if (!date) {
+      if (!date || typeof date !== "string") {
         return 0;
       }
       const cleaned = date.replace(/,/g, "").trim();
-      const match = cleaned.match(/([A-Za-z]{3,})\s+(\d{1,2})\s+(\d{2,4})/);
+      if (!cleaned) {
+        return 0;
+      }
+      const match = cleaned.match(
+        /([A-Za-z]{3,})\s+(\d{1,2})\s+(\d{2,4})/
+      );
       let normalized = cleaned;
       if (match) {
         const [, month, day, year] = match;
@@ -15840,6 +15879,14 @@ var _Sources = (() => {
         }
       }
       if (pages.length === 0) {
+        for (const img of $2("div.read-content img").toArray()) {
+          const src = this.imageSrc($2, img);
+          if (src) {
+            pages.push(src);
+          }
+        }
+      }
+      if (pages.length === 0) {
         throw new Error(
           `Could not parse any pages for chapter: ${chapterId}`
         );
@@ -15853,6 +15900,7 @@ var _Sources = (() => {
     /**
      * Genres for the filter UI, from the site nav:
      * https://manga18fx.com/manga-genre/<slug>
+     * DEFENSIVE: only real id + real label pairs, deduplicated.
      */
     parseTags($2) {
       const seen = /* @__PURE__ */ new Set();
@@ -15860,12 +15908,12 @@ var _Sources = (() => {
       for (const anchor of $2('a[href*="/manga-genre/"]').toArray()) {
         const href = $2(anchor).attr("href") ?? "";
         const id = href.replace(/\/$/, "").split("/").pop() ?? "";
-        const label = $2(anchor).text().trim();
-        if (!id || !label || seen.has(id) || label === "Genres") {
+        const label = decode($2(anchor).text().trim());
+        if (!id || !label || label.length < 2 || label.toLowerCase() === "genres" || seen.has(id)) {
           continue;
         }
         seen.add(id);
-        tags.push({ id, label: decode(label) });
+        tags.push({ id, label });
       }
       return [
         App.createTagSection({
@@ -15910,7 +15958,7 @@ var _Sources = (() => {
 
   // src/Manga18FX/Manga18FX.ts
   var Manga18FXInfo = {
-    version: "1.0.1",
+    version: "1.0.2",
     name: "Manga18FX",
     description: "Extension that pulls manga from manga18fx.com.",
     author: "YourName",
@@ -15918,15 +15966,18 @@ var _Sources = (() => {
     icon: "icon.png",
     contentRating: import_types2.ContentRating.ADULT,
     websiteBaseURL: `${Configuration.baseUrl}/`,
-    intents: import_types2.SourceIntents.MANGA_CHAPTERS | import_types2.SourceIntents.HOMEPAGE_SECTIONS | import_types2.SourceIntents.CLOUDFLARE_BYPASS_REQUIRED,
+    // NOTE: CLOUDFLARE_BYPASS_REQUIRED removed - the site is not behind a
+    // Cloudflare challenge, and the app expects a method name we don't have.
+    intents: import_types2.SourceIntents.MANGA_CHAPTERS | import_types2.SourceIntents.HOMEPAGE_SECTIONS,
     sourceTags: []
   };
-  var Manga18FX = class extends Configuration {
+  var Manga18FX = class {
     constructor() {
-      super();
+      this.requestManager = getSourceRequestManager(
+        Configuration.baseUrl
+      );
       this.stateManager = App.createSourceStateManager();
       this.parser = new Manga18FXParser();
-      this.requestManager = getSourceRequestManager(Configuration.baseUrl);
     }
     mangaUrl(mangaId) {
       return `${Configuration.baseUrl}/${Configuration.directoryPath}/${mangaId}`;
@@ -15935,42 +15986,50 @@ var _Sources = (() => {
       return this.mangaUrl(mangaId);
     }
     async getMangaDetails(mangaId) {
-      const request = App.createRequest({
-        url: this.mangaUrl(mangaId),
-        method: "GET"
-      });
-      const response = await this.requestManager.schedule(request, 1);
+      const response = await this.requestManager.schedule(
+        App.createRequest({ url: this.mangaUrl(mangaId), method: "GET" }),
+        1
+      );
       this.checkResponseError(response);
-      const $2 = load(response.data);
-      return this.parser.parseMangaDetails($2, mangaId);
+      return this.parser.parseMangaDetails(
+        load(response.data),
+        mangaId
+      );
     }
     async getChapters(mangaId) {
-      const request = App.createRequest({
-        url: this.mangaUrl(mangaId),
-        method: "GET"
-      });
-      const response = await this.requestManager.schedule(request, 1);
+      const response = await this.requestManager.schedule(
+        App.createRequest({ url: this.mangaUrl(mangaId), method: "GET" }),
+        1
+      );
       this.checkResponseError(response);
-      const $2 = load(response.data);
-      return this.parser.parseChapterList($2, mangaId);
+      return this.parser.parseChapterList(
+        load(response.data),
+        mangaId
+      );
     }
     async getChapterDetails(mangaId, chapterId) {
       const url = chapterId.startsWith("http") ? chapterId : `${Configuration.baseUrl}${chapterId}`;
-      const request = App.createRequest({ url, method: "GET" });
-      const response = await this.requestManager.schedule(request, 1);
+      const response = await this.requestManager.schedule(
+        App.createRequest({ url, method: "GET" }),
+        1
+      );
       this.checkResponseError(response);
-      const $2 = load(response.data);
-      return this.parser.parseChapterDetails($2, mangaId, chapterId);
+      return this.parser.parseChapterDetails(
+        load(response.data),
+        mangaId,
+        chapterId
+      );
     }
     async getSearchTags() {
-      const request = App.createRequest({
-        url: `${Configuration.baseUrl}/`,
-        method: "GET"
-      });
-      const response = await this.requestManager.schedule(request, 1);
+      const response = await this.requestManager.schedule(
+        App.createRequest({
+          url: `${Configuration.baseUrl}/`,
+          method: "GET"
+        }),
+        1
+      );
       this.checkResponseError(response);
-      const $2 = load(response.data);
-      return this.parser.parseTags($2);
+      return this.parser.parseTags(load(response.data));
     }
     async getSearchResults(query, metadata) {
       const page = metadata?.page ?? 1;
@@ -15987,8 +16046,10 @@ var _Sources = (() => {
       } else {
         throw new Error("No search query or genre provided!");
       }
-      const request = App.createRequest({ url, method: "GET" });
-      const response = await this.requestManager.schedule(request, 1);
+      const response = await this.requestManager.schedule(
+        App.createRequest({ url, method: "GET" }),
+        1
+      );
       this.checkResponseError(response);
       const $2 = load(response.data);
       let items = this.parser.parseCards($2);
@@ -15998,10 +16059,9 @@ var _Sources = (() => {
           (item) => item.title?.toLowerCase().includes(needle) ?? false
         );
       }
-      const nextMetadata = items.length > 0 ? { page: page + 1 } : void 0;
       return App.createPagedResults({
         results: items,
-        metadata: nextMetadata
+        metadata: items.length > 0 ? { page: page + 1 } : void 0
       });
     }
     async getHomePageSections(sectionCallback) {
@@ -16049,38 +16109,24 @@ var _Sources = (() => {
       await Promise.allSettled(promises);
     }
     async getViewMoreItems(homepageSectionId, _metadata) {
-      if (homepageSectionId === "hot_manga") {
-        const request = App.createRequest({
-          url: `${Configuration.baseUrl}/hot-manga`,
-          method: "GET"
-        });
-        const response = await this.requestManager.schedule(request, 1);
-        this.checkResponseError(response);
-        const $2 = load(response.data);
-        return App.createPagedResults({
-          results: this.parser.parseCards($2)
-        });
-      }
-      if (homepageSectionId === "latest_updates") {
-        const request = App.createRequest({
-          url: `${Configuration.baseUrl}/`,
-          method: "GET"
-        });
-        const response = await this.requestManager.schedule(request, 1);
-        this.checkResponseError(response);
-        const $2 = load(response.data);
-        return App.createPagedResults({
-          results: this.parser.parseCards($2)
-        });
-      }
-      throw new Error(`Invalid homepageSectionId: ${homepageSectionId}`);
+      const url = homepageSectionId === "hot_manga" ? `${Configuration.baseUrl}/hot-manga` : `${Configuration.baseUrl}/`;
+      const response = await this.requestManager.schedule(
+        App.createRequest({ url, method: "GET" }),
+        1
+      );
+      this.checkResponseError(response);
+      return App.createPagedResults({
+        results: this.parser.parseCards(
+          load(response.data)
+        )
+      });
     }
     async getCloudflareBypassRequestAsync() {
       this.requestManager?.cookieStore?.getAllCookies().forEach((cookie) => {
         this.requestManager?.cookieStore?.removeCookie(cookie);
       });
       return App.createRequest({
-        url: `${Configuration.bypassPage}`,
+        url: `${Configuration.baseUrl}/`,
         method: "GET",
         headers: {
           referer: `${Configuration.baseUrl}/`,
@@ -16089,12 +16135,16 @@ var _Sources = (() => {
         }
       });
     }
+    // The app calls this name (without "Async") - alias it so both work.
+    async getCloudflareBypassRequest() {
+      return this.getCloudflareBypassRequestAsync();
+    }
     checkResponseError(response) {
       switch (response.status) {
         case 403:
         case 503:
           throw new Error(
-            "CLOUDFLARE BYPASS ERROR:\nPlease open the source in Paperback and press the cloud icon to bypass Cloudflare."
+            "CLOUDFLARE BYPASS ERROR:\nPlease retry in a moment."
           );
         case 404:
           throw new Error(

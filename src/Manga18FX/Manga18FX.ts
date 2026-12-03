@@ -20,8 +20,12 @@ import { getSourceRequestManager } from './components/SourceRequestManager'
 
 const BASE = 'https://manga18fx.com'
 
+interface PageMetadata {
+    page?: number
+}
+
 export const Manga18FXInfo: SourceInfo = {
-    version: '1.0.4',
+    version: '1.0.5',
     name: 'Manga18FX',
     description: 'Extension that pulls manga from manga18fx.com.',
     author: 'YourName',
@@ -38,7 +42,7 @@ export class Manga18FX {
     requestManager: RequestManager = getSourceRequestManager(BASE)
     stateManager = App.createSourceStateManager()
 
-    // ---------- tiny HTML helpers (no cheerio, no html-entities) ----------
+    // ---------- tiny HTML helpers (no cheerio) ----------
 
     decodeEntities(input: string): string {
         return input
@@ -79,7 +83,34 @@ export class Manga18FX {
         return ''
     }
 
-    // ---------- card parsing (works on home / hot / genre / search pages) ----------
+    absoluteImage(src: string): string {
+        if (!src) {
+            return ''
+        }
+        let full = src
+        if (full.startsWith('//')) {
+            full = 'https:' + full
+        } else if (!full.startsWith('http')) {
+            full = BASE + full
+        }
+        return encodeURI(this.decodeEntities(full))
+    }
+
+    imageSrcFromTag(imgTag: string): string {
+        const src =
+            this.getAttr(imgTag, 'data-src') ||
+            this.getAttr(imgTag, 'data-lazy-src') ||
+            this.getAttr(imgTag, 'data-original') ||
+            this.getAttr(imgTag, 'src') ||
+            this.getAttr(imgTag, 'srcset').split(' ')[0] ||
+            ''
+        if (!src || src.includes('search-loading')) {
+            return ''
+        }
+        return this.absoluteImage(src)
+    }
+
+    // ---------- card parsing (home / hot / genre / search pages) ----------
 
     parseCards(html: string): PartialSourceManga[] {
         const images: Record<string, string> = {}
@@ -95,7 +126,7 @@ export class Manga18FX {
                 .replace(/^<a\b[^>]*>/i, '')
                 .replace(/<\/a>$/i, '')
 
-            // Chapter links -> subtitles ("/manga/<slug>/chapter-N")
+            // Chapter links -> "Ch. N" subtitles ("/manga/<slug>/chapter-N")
             if (href.includes('/chapter-')) {
                 const parts = href
                     .split('?')[0]
@@ -106,9 +137,10 @@ export class Manga18FX {
                     parts.length >= 3 && parts[0] === 'manga'
                         ? parts[1] ?? ''
                         : ''
-                const label = this.stripTags(inner)
-                if (slug && !subtitles[slug] && label) {
-                    subtitles[slug] = label
+                const num = href.match(/chapter-([0-9.]+)/i)?.[1]
+                if (slug && !subtitles[slug]) {
+                    // Show the chapter number under each cover
+                    subtitles[slug] = num ? `Ch. ${num}` : this.stripTags(inner)
                 }
                 continue
             }
@@ -134,18 +166,9 @@ export class Manga18FX {
 
             const imgTag = inner.match(/<img\b[^>]*>/i)?.[0]
             if (imgTag) {
-                const src =
-                    this.getAttr(imgTag, 'data-src') ||
-                    this.getAttr(imgTag, 'data-lazy-src') ||
-                    this.getAttr(imgTag, 'src')
-                if (src && !src.includes('search-loading')) {
-                    let full = src
-                    if (full.startsWith('//')) {
-                        full = 'https:' + full
-                    } else if (!full.startsWith('http')) {
-                        full = BASE + full
-                    }
-                    images[slug] = encodeURI(this.decodeEntities(full))
+                const src = this.imageSrcFromTag(imgTag)
+                if (src && !images[slug]) {
+                    images[slug] = src
                 }
             }
         }
@@ -189,7 +212,11 @@ export class Manga18FX {
                 html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? ''
             ) || mangaId
 
-        const author = (html.match(/<a\b[^>]*\/manga-author\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi) ?? [])
+        const author = (
+            html.match(
+                /<a\b[^>]*\/manga-author\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+            ) ?? []
+        )
             .map((block) =>
                 this.stripTags(
                     block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
@@ -198,7 +225,11 @@ export class Manga18FX {
             .filter((x) => x.length > 0)
             .join(', ')
 
-        const artist = (html.match(/<a\b[^>]*\/manga-artist\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi) ?? [])
+        const artist = (
+            html.match(
+                /<a\b[^>]*\/manga-artist\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+            ) ?? []
+        )
             .map((block) =>
                 this.stripTags(
                     block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
@@ -213,11 +244,11 @@ export class Manga18FX {
             )?.[0] ?? ''
         const tags: Tag[] = []
         const seenGenres = new Set<string>()
-        for (const block of genreBlock.match(
-            /<a\b[^>]*>[\s\S]*?<\/a>/gi
-        ) ?? []) {
+        for (const block of genreBlock.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) ??
+            []) {
             const openEnd = block.indexOf('>')
-            const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block
+            const openTag =
+                openEnd >= 0 ? block.slice(0, openEnd + 1) : block
             const id = (this.getAttr(openTag, 'href') ?? '')
                 .replace(/\/$/, '')
                 .split('/')
@@ -248,22 +279,10 @@ export class Manga18FX {
         }
 
         const coverTag =
-            html.match(/<img\b[^>]*class="[^"]*img-loading[^"]*"[^>]*>/i)
-                ?.[0] ?? ''
-        let image = ''
-        if (coverTag) {
-            const src =
-                this.getAttr(coverTag, 'data-src') ||
-                this.getAttr(coverTag, 'src')
-            if (src.startsWith('//')) {
-                image = 'https:' + src
-            } else if (src.startsWith('http')) {
-                image = src
-            } else if (src) {
-                image = BASE + src
-            }
-            image = encodeURI(this.decodeEntities(image))
-        }
+            html.match(
+                /<img\b[^>]*class="[^"]*img-loading[^"]*"[^>]*>/i
+            )?.[0] ?? ''
+        const image = this.imageSrcFromTag(coverTag)
 
         const tagSections: TagSection[] = [
             App.createTagSection({ id: '0', label: 'genres', tags })
@@ -296,11 +315,15 @@ export class Manga18FX {
 
         const chapters: Chapter[] = []
         let sortingIndex = 0
-        const anchors = html.match(/<a\b[^>]*\/chapter-[0-9.]+[^>]*>[\s\S]*?<\/a>/gi) ?? []
+        const anchors =
+            html.match(
+                /<a\b[^>]*\/chapter-[0-9.]+[^>]*>[\s\S]*?<\/a>/gi
+            ) ?? []
         const seenIds = new Set<string>()
         for (const block of anchors) {
             const openEnd = block.indexOf('>')
-            const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block
+            const openTag =
+                openEnd >= 0 ? block.slice(0, openEnd + 1) : block
             const href = this.getAttr(openTag, 'href')
             const name = this.stripTags(
                 block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
@@ -390,11 +413,13 @@ export class Manga18FX {
         const tags: Tag[] = []
         const seen = new Set<string>()
         const anchors =
-            html.match(/<a\b[^>]*\/manga-genre\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi) ??
-            []
+            html.match(
+                /<a\b[^>]*\/manga-genre\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+            ) ?? []
         for (const block of anchors) {
             const openEnd = block.indexOf('>')
-            const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block
+            const openTag =
+                openEnd >= 0 ? block.slice(0, openEnd + 1) : block
             const id = (this.getAttr(openTag, 'href') ?? '')
                 .replace(/\/$/, '')
                 .split('/')
@@ -436,8 +461,16 @@ export class Manga18FX {
         sectionCallback: (section: HomeSection) => void
     ): Promise<void> {
         const definitions = [
-            { id: 'latest_updates', title: 'Latest Manga Updates', url: `${BASE}/` },
-            { id: 'hot_manga', title: 'Hot Manga', url: `${BASE}/hot-manga` }
+            {
+                id: 'latest_updates',
+                title: 'Latest Manga Updates',
+                url: `${BASE}/`
+            },
+            {
+                id: 'hot_manga',
+                title: 'Hot Manga',
+                url: `${BASE}/hot-manga`
+            }
         ]
 
         const promises: Promise<void>[] = []
@@ -445,7 +478,8 @@ export class Manga18FX {
             const section = App.createHomeSection({
                 id: def.id,
                 title: def.title,
-                containsMoreItems: false,
+                // true = the red expand arrow appears on this section
+                containsMoreItems: true,
                 type: 'singleRowNormal'
             })
             sectionCallback(section)
@@ -471,14 +505,55 @@ export class Manga18FX {
         await Promise.allSettled(promises)
     }
 
-    async getViewMoreItems(): Promise<PagedResults> {
+    /**
+     * The red expand-arrow button opens a full paged grid of the section.
+     * "Latest Manga Updates" pages at manga18fx.com/page/N,
+     * "Hot Manga" is a single page list.
+     */
+    async getViewMoreItems(
+        homepageSectionId: string,
+        metadata?: PageMetadata
+    ): Promise<PagedResults> {
+        const page: number = metadata?.page ?? 1
+        let url: string
+        let nextMetadata: PageMetadata | undefined
+
+        switch (homepageSectionId) {
+            case 'latest_updates': {
+                url =
+                    page === 1
+                        ? `${BASE}/`
+                        : `${BASE}/page/${page}`
+                nextMetadata = { page: page + 1 }
+                break
+            }
+            case 'hot_manga': {
+                url = `${BASE}/hot-manga`
+                // Single page list - no further pages
+                nextMetadata = undefined
+                break
+            }
+            default:
+                throw new Error(
+                    `Invalid homepageSectionId: ${homepageSectionId}`
+                )
+        }
+
         const response = await this.requestManager.schedule(
-            App.createRequest({ url: `${BASE}/hot-manga`, method: 'GET' }),
+            App.createRequest({ url, method: 'GET' }),
             1
         )
         this.checkResponseError(response)
+        const items = this.parseCards(response.data as string)
+
+        // If a page comes back empty, stop paging there
+        if (items.length === 0) {
+            nextMetadata = undefined
+        }
+
         return App.createPagedResults({
-            results: this.parseCards(response.data as string)
+            results: items,
+            metadata: nextMetadata
         })
     }
 

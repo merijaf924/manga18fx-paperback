@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const Manga18FXInfo: SourceInfo = {
-    version: '1.0.5',
+    version: '1.0.6',
     name: 'Manga18FX',
     description: 'Extension that pulls manga from manga18fx.com.',
     author: 'YourName',
@@ -97,6 +97,9 @@ export class Manga18FX {
     }
 
     imageSrcFromTag(imgTag: string): string {
+        if (!imgTag) {
+            return ''
+        }
         const src =
             this.getAttr(imgTag, 'data-src') ||
             this.getAttr(imgTag, 'data-lazy-src') ||
@@ -110,7 +113,7 @@ export class Manga18FX {
         return this.absoluteImage(src)
     }
 
-    // ---------- card parsing (home / hot / genre / search pages) ----------
+    // ---------- card parsing ----------
 
     parseCards(html: string): PartialSourceManga[] {
         const images: Record<string, string> = {}
@@ -120,13 +123,14 @@ export class Manga18FX {
         const anchors = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) ?? []
         for (const block of anchors) {
             const openEnd = block.indexOf('>')
-            const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block
+            const openTag =
+                openEnd >= 0 ? block.slice(0, openEnd + 1) : block
             const href = this.getAttr(openTag, 'href')
             const inner = block
                 .replace(/^<a\b[^>]*>/i, '')
                 .replace(/<\/a>$/i, '')
 
-            // Chapter links -> "Ch. N" subtitles ("/manga/<slug>/chapter-N")
+            // Chapter links -> "Ch. N" subtitles
             if (href.includes('/chapter-')) {
                 const parts = href
                     .split('?')[0]
@@ -139,8 +143,7 @@ export class Manga18FX {
                         : ''
                 const num = href.match(/chapter-([0-9.]+)/i)?.[1]
                 if (slug && !subtitles[slug]) {
-                    // Show the chapter number under each cover
-                    subtitles[slug] = num ? `Ch. ${num}` : this.stripTags(inner)
+                    subtitles[slug] = num ? `Ch. ${num}` : ''
                 }
                 continue
             }
@@ -460,84 +463,39 @@ export class Manga18FX {
     async getHomePageSections(
         sectionCallback: (section: HomeSection) => void
     ): Promise<void> {
-        const definitions = [
-            {
-                id: 'latest_updates',
-                title: 'Latest Manga Updates',
-                url: `${BASE}/`
-            },
-            {
-                id: 'hot_manga',
-                title: 'Hot Manga',
-                url: `${BASE}/hot-manga`
-            }
-        ]
+        // Single section: Latest Manga Updates
+        const section = App.createHomeSection({
+            id: 'latest_updates',
+            title: 'Latest Manga Updates',
+            containsMoreItems: true,
+            type: 'singleRowNormal'
+        })
+        sectionCallback(section)
 
-        const promises: Promise<void>[] = []
-        for (const def of definitions) {
-            const section = App.createHomeSection({
-                id: def.id,
-                title: def.title,
-                // true = the red expand arrow appears on this section
-                containsMoreItems: true,
-                type: 'singleRowNormal'
-            })
-            sectionCallback(section)
-
-            promises.push(
-                this.requestManager
-                    .schedule(
-                        App.createRequest({ url: def.url, method: 'GET' }),
-                        1
-                    )
-                    .then((response: Response) => {
-                        this.checkResponseError(response)
-                        section.items = this.parseCards(
-                            response.data as string
-                        )
-                        sectionCallback(section)
-                    })
-                    .catch((error: unknown) => {
-                        console.error(`Failed section ${def.id}:`, error)
-                    })
-            )
-        }
-        await Promise.allSettled(promises)
+        const response = await this.requestManager.schedule(
+            App.createRequest({ url: `${BASE}/`, method: 'GET' }),
+            1
+        )
+        this.checkResponseError(response)
+        section.items = this.parseCards(response.data as string)
+        sectionCallback(section)
     }
 
     /**
-     * The red expand-arrow button opens a full paged grid of the section.
-     * "Latest Manga Updates" pages at manga18fx.com/page/N,
-     * "Hot Manga" is a single page list.
+     * The red expand-arrow grid. Pages through manga18fx.com/page/N.
      */
     async getViewMoreItems(
         homepageSectionId: string,
         metadata?: PageMetadata
     ): Promise<PagedResults> {
-        const page: number = metadata?.page ?? 1
-        let url: string
-        let nextMetadata: PageMetadata | undefined
-
-        switch (homepageSectionId) {
-            case 'latest_updates': {
-                url =
-                    page === 1
-                        ? `${BASE}/`
-                        : `${BASE}/page/${page}`
-                nextMetadata = { page: page + 1 }
-                break
-            }
-            case 'hot_manga': {
-                url = `${BASE}/hot-manga`
-                // Single page list - no further pages
-                nextMetadata = undefined
-                break
-            }
-            default:
-                throw new Error(
-                    `Invalid homepageSectionId: ${homepageSectionId}`
-                )
+        if (homepageSectionId !== 'latest_updates') {
+            throw new Error(
+                `Invalid homepageSectionId: ${homepageSectionId}`
+            )
         }
+
+        const page: number = metadata?.page ?? 1
+        const url = page === 1 ? `${BASE}/` : `${BASE}/page/${page}`
 
         const response = await this.requestManager.schedule(
             App.createRequest({ url, method: 'GET' }),
@@ -546,10 +504,9 @@ export class Manga18FX {
         this.checkResponseError(response)
         const items = this.parseCards(response.data as string)
 
-        // If a page comes back empty, stop paging there
-        if (items.length === 0) {
-            nextMetadata = undefined
-        }
+        // Empty page = no more results, stop paging
+        const nextMetadata: PageMetadata | undefined =
+            items.length > 0 ? { page: page + 1 } : undefined
 
         return App.createPagedResults({
             results: items,

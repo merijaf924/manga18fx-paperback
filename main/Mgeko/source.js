@@ -763,7 +763,7 @@ var _Sources = (() => {
   // src/Mgeko/Mgeko.ts
   var BASE = "https://www.mgeko.cc";
   var MgekoInfo = {
-    version: "1.0.3",
+    version: "1.0.4",
     name: "Mgeko",
     description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
@@ -787,7 +787,7 @@ var _Sources = (() => {
       ).replace(
         /&#(\d+);/g,
         (_m, d) => String.fromCharCode(parseInt(d, 10))
-      ).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim();
+      ).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ").trim();
     }
     stripTags(input) {
       return this.decodeEntities(
@@ -833,7 +833,7 @@ var _Sources = (() => {
     }
     /**
      * Convert mgeko's relative times ("Added 35 minutes",
-     * "1 hour, 24 minutes", "1 year, 2 months") into seconds ago.
+     * "1 hour, 24 minutes", "2 years, 4 months") into seconds ago.
      */
     relativeTimeToSeconds(text) {
       let seconds = 0;
@@ -871,11 +871,61 @@ var _Sources = (() => {
       }
       return seconds;
     }
-    // ---------- update cards from /jumbo/manga/ ----------
     /**
-     * Layout-tolerant update card parser: keep cards whose text
-     * contains an "Added ..." timestamp (only update cards have it).
+     * Parse mgeko's absolute datetimes like
+     * "Dec. 3, 2026, 4:15 a.m." / "Sept. 25, 2025, 1:44 a.m."
+     * / "March 5, 2026, 3:26 a.m." / "Nov. 10, 2022, 4:59 a.m."
+     * into a unix timestamp (seconds). Returns 0 if unparseable.
      */
+    parseMgekoDate(input) {
+      if (!input) {
+        return 0;
+      }
+      const months = {
+        jan: 0,
+        feb: 1,
+        mar: 2,
+        apr: 3,
+        may: 4,
+        jun: 5,
+        jul: 6,
+        aug: 7,
+        sep: 8,
+        sept: 8,
+        oct: 9,
+        nov: 10,
+        dec: 11
+      };
+      const m = input.match(
+        /([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})(?:,?\s+(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?))?/i
+      );
+      if (!m) {
+        return 0;
+      }
+      const monthKey = (m[1] ?? "").toLowerCase().slice(0, 4);
+      const month = months[monthKey] ?? months[monthKey.slice(0, 3)] ?? -1;
+      const day = Number(m[2]);
+      const year = Number(m[3]);
+      if (month < 0 || Number.isNaN(day) || Number.isNaN(year)) {
+        return 0;
+      }
+      let hour = m[4] !== void 0 ? Number(m[4]) : 0;
+      const minute = m[5] !== void 0 ? Number(m[5]) : 0;
+      const ampm = (m[6] ?? "am").toLowerCase();
+      if (ampm.startsWith("p") && hour < 12) {
+        hour += 12;
+      }
+      if (ampm.startsWith("a") && hour === 12) {
+        hour = 0;
+      }
+      if (Number.isNaN(hour) || Number.isNaN(minute)) {
+        return 0;
+      }
+      return Math.floor(
+        Date.UTC(year, month, day, hour, minute) / 1e3
+      );
+    }
+    // ---------- update cards from /jumbo/manga/ ----------
     parseUpdateCards(html) {
       const results = [];
       const seen = /* @__PURE__ */ new Set();
@@ -1021,12 +1071,12 @@ var _Sources = (() => {
           }),
           1
         );
-        if (allResponse.status === 200) {
+        if (allResponse.status === 200 && allResponse.data.includes("chapter-")) {
           html = allResponse.data;
         }
       } catch {
       }
-      if (!html || !html.includes("chapter-")) {
+      if (!html) {
         const response = await this.requestManager.schedule(
           App.createRequest({
             url: `${BASE}/manga/${mangaId}/`,
@@ -1041,21 +1091,16 @@ var _Sources = (() => {
       let sortingIndex = 0;
       const seenIds = /* @__PURE__ */ new Set();
       const anchors = html.match(
-        /<a\b[^>]*\/reader\/en\/[^"]*chapter-[0-9.-]+[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*\/reader\/en\/[^"]*chapter-[0-9.\-]+[^"]*"[^>]*>[\s\S]*?<\/a>/gi
       ) ?? [];
       for (const block of anchors) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
         const href = this.getAttr(openTag, "href");
-        const label = this.stripTags(
-          block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
-        );
-        if (!href || !label) {
+        if (!href) {
           continue;
         }
-        const firstToken = label.split(/\s+/)[0] ?? "";
-        const numMatch = firstToken.match(/^([0-9][0-9.-]*)-eng-li$/i);
-        const num = numMatch?.[1] ?? "";
+        const num = href.match(/chapter-([0-9][0-9.\-]*)/i)?.[1];
         if (!num) {
           continue;
         }
@@ -1064,9 +1109,26 @@ var _Sources = (() => {
           continue;
         }
         seenIds.add(id);
-        const timeText = label.replace(firstToken, "").trim();
-        const secondsAgo = this.relativeTimeToSeconds(timeText);
-        const time = secondsAgo > 0 ? Math.floor(Date.now() / 1e3) - secondsAgo : 0;
+        let time = 0;
+        const datetimeAttr = block.match(
+          /datetime="([^"]+)"/i
+        )?.[1];
+        if (datetimeAttr) {
+          time = this.parseMgekoDate(
+            this.decodeEntities(datetimeAttr)
+          );
+        }
+        if (time === 0) {
+          const timeText = this.stripTags(
+            block.match(
+              /<time\b[^>]*>([\s\S]*?)<\/time>/i
+            )?.[1] ?? ""
+          );
+          const secondsAgo = this.relativeTimeToSeconds(timeText);
+          if (secondsAgo > 0) {
+            time = Math.floor(Date.now() / 1e3) - secondsAgo;
+          }
+        }
         chapters.push({
           id,
           langCode: "en",

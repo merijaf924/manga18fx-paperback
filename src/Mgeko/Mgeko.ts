@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.0.4',
+    version: '1.0.5',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -119,10 +119,6 @@ export class Mgeko {
         return this.absoluteImage(src)
     }
 
-    /**
-     * Convert mgeko's relative times ("Added 35 minutes",
-     * "1 hour, 24 minutes", "2 years, 4 months") into seconds ago.
-     */
     relativeTimeToSeconds(text: string): number {
         let seconds = 0
         const hour = 3600
@@ -162,9 +158,7 @@ export class Mgeko {
 
     /**
      * Parse mgeko's absolute datetimes like
-     * "Dec. 3, 2026, 4:15 a.m." / "Sept. 25, 2025, 1:44 a.m."
-     * / "March 5, 2026, 3:26 a.m." / "Nov. 10, 2022, 4:59 a.m."
-     * into a unix timestamp (seconds). Returns 0 if unparseable.
+     * "Dec. 3, 2026, 4:15 a.m." into a unix timestamp (seconds).
      */
     parseMgekoDate(input: string): number {
         if (!input) {
@@ -201,7 +195,6 @@ export class Mgeko {
         if (Number.isNaN(hour) || Number.isNaN(minute)) {
             return 0
         }
-        // Treat as UTC - good enough for "when was this released".
         return Math.floor(
             Date.UTC(year, month, day, hour, minute) / 1000
         )
@@ -233,7 +226,6 @@ export class Mgeko {
                 .replace(/<\/a>$/i, '')
             const text = this.stripTags(inner)
 
-            // Only update cards carry an "Added ..." timestamp.
             const addedMatch = text.match(/Added\s+([\d\s,]+?)(?:\s|$)/i)
             if (!addedMatch) {
                 continue
@@ -261,12 +253,15 @@ export class Mgeko {
                 continue
             }
 
-            let num = text.match(/Chapter\s+([0-9][0-9.\-]*)/i)?.[1] ?? ''
+            // FIX: same trailing-hyphen bug - capture digits/dots only
+            let num =
+                inner.match(
+                    /chapter-([0-9]+(?:\.[0-9]+)?)/i
+                )?.[1] ?? ''
             if (!num) {
                 num =
-                    inner.match(
-                        /chapter-([0-9][0-9.\-]*)-eng-li/i
-                    )?.[1] ?? ''
+                    text.match(/Chapter\s+([0-9]+(?:\.[0-9]+)?)/i)?.[1] ??
+                    ''
             }
 
             const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
@@ -385,10 +380,7 @@ export class Mgeko {
     }
 
     async getChapters(mangaId: string): Promise<Chapter[]> {
-        // mgeko's main manga page only ships the newest ~45 chapters.
-        // The FULL list (all 416) is at /manga/<slug>/all-chapters/ -
-        // the "Click Here to Load All Chapters" page. Fetch that
-        // first; fall back to the main page if it fails.
+        // Full chapter list lives at /manga/<slug>/all-chapters/
         let html = ''
         try {
             const allResponse = await this.requestManager.schedule(
@@ -424,15 +416,9 @@ export class Mgeko {
         let sortingIndex = 0
         const seenIds = new Set<string>()
 
-        // Each chapter entry is an <a href="/reader/en/...chapter-N...">
-        // block containing a <strong class="chapter-title"> and a
-        // <time datetime="..."> with the absolute release date.
-        // NOTE: do NOT filter by manga slug - mgeko aliases other
-        // manga's chapter URLs inside one list (mangatik1-1 mixes
-        // unordinary-chapter-* hrefs for the older chapters).
         const anchors =
             html.match(
-                /<a\b[^>]*\/reader\/en\/[^"]*chapter-[0-9.\-]+[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+                /<a\b[^>]*\/reader\/en\/[^"]*chapter-[0-9][^"]*"[^>]*>[\s\S]*?<\/a>/gi
             ) ?? []
 
         for (const block of anchors) {
@@ -444,26 +430,24 @@ export class Mgeko {
                 continue
             }
 
-            // Chapter number straight from the href - most reliable.
-            const num = href.match(/chapter-([0-9][0-9.\-]*)/i)?.[1]
+            // FIX: capture ONLY the number (digits, optional .5 style),
+            // NOT the trailing "-eng-li" hyphen. Old pattern
+            // [0-9.\-]* swallowed the hyphen -> Number("5-") = NaN -> 0
+            const num =
+                href.match(/chapter-([0-9]+(?:\.[0-9]+)?)/i)?.[1] ?? ''
             if (!num) {
                 continue
             }
 
-            // Stable id = the full reader path.
             const id = href.split('?')[0].replace(/\/$/, '')
             if (seenIds.has(id)) {
                 continue
             }
             seenIds.add(id)
 
-            // Timestamp: prefer the absolute datetime attribute
-            // ("Dec. 3, 2026, 4:15 a.m."), fall back to the relative
-            // text inside the <time> element ("19 minutes").
+            // Real release date from the datetime attribute
             let time = 0
-            const datetimeAttr = block.match(
-                /datetime="([^"]+)"/i
-            )?.[1]
+            const datetimeAttr = block.match(/datetime="([^"]+)"/i)?.[1]
             if (datetimeAttr) {
                 time = this.parseMgekoDate(
                     this.decodeEntities(datetimeAttr)
@@ -485,7 +469,8 @@ export class Mgeko {
                 id,
                 langCode: 'en',
                 chapNum: Number(num) || 0,
-                name: `Chapter ${num}`,
+                // Empty name -> the app shows just "Ch. 5" / "Ch. 6"
+                name: '',
                 time,
                 sortingIndex,
                 volume: 0,
@@ -651,10 +636,6 @@ export class Mgeko {
         sectionCallback(section)
     }
 
-    /**
-     * The red expand-arrow grid. Pages through
-     * /jumbo/manga/?results=<N*24>&filter=All
-     */
     async getViewMoreItems(
         homepageSectionId: string,
         metadata?: PageMetadata

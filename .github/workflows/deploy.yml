@@ -1,30 +1,40 @@
-name: Build and deploy extension
+name: Bundle and Publish Sources
 
-on:
-    push:
-        branches: [main]
+on: push
 
 permissions:
-    contents: read
-    pages: write
-    id-token: write
+    contents: write
 
 jobs:
     build:
+        name: Bundle and Publish Sources
         runs-on: ubuntu-latest
         steps:
-            - uses: actions/checkout@v4
-            - uses: actions/setup-node@v4
+            - name: Checkout Branch
+              uses: actions/checkout@v4
+
+            - name: Setup Node.js environment
+              uses: actions/setup-node@v4
               with:
                   node-version: '20'
-            - run: npm install
-            - run: npx paperback bundle
-            - name: Show bundle output
-              run: ls -R papers
-            - name: Detect bundle folder
-              run: echo "BUNDLE_DIR=$(ls papers | head -n 1)" >> $GITHUB_ENV
-            - name: Deploy to GitHub Pages
-              uses: peaceiris/actions-gh-pages@v4
+
+            - name: Checkout existing bundles
+              uses: actions/checkout@v4
+              continue-on-error: true
               with:
-                  github_token: ${{ secrets.GITHUB_TOKEN }}
-                  publish_dir: ./papers/${{ env.BUNDLE_DIR }}
+                  ref: gh-pages
+                  path: bundles
+
+            - run: npm install
+            - run: npm run bundle -- --folder=main
+
+            - name: Locate bundle output
+              run: |
+                  ls -R bundles 2>/dev/null || true
+                  find . -name "paperback.json" -not -path "./node_modules/*" -not -path "./.git/*" || true
+
+            - name: Deploy to GitHub Pages
+              uses: JamesIves/github-pages-deploy-action@v4
+              with:
+                  branch: gh-pages
+                  folder: bundles

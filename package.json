@@ -1,6 +1,7 @@
 {
     "name": "manga18fx-paperback",
     "version": "0.1.0",
+    "repositoryName": "Manga18FX Paperback",
     "description": "Paperback 0.8 extension for manga18fx.com",
     "main": "index.js",
     "scripts": {
@@ -11,7 +12,10 @@
     "author": "YourName",
     "license": "MIT",
     "devDependencies": {
+        "@tsconfig/recommended": "^1.0.6",
         "@types/bun": "^1.1.13",
+        "esbuild": "^0.24.0",
+        "simple-url": "^1.1.8",
         "typescript": "^5.4.5"
     },
     "dependencies": {
@@ -19,6 +23,7 @@
         "@paperback/types": "^0.8.0-alpha.47",
         "@sinonjs/text-encoding": "^0.7.3",
         "cheerio": "^1.0.0-rc.12",
-        "html-entities": "^2.5.2"
+        "html-entities": "^2.5.2",
+        "ts-node": "^10.9.2"
     }
 }

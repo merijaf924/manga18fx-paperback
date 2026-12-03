@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.0.0',
+    version: '1.0.1',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -155,18 +155,14 @@ export class Mgeko {
 
     // ---------- update cards from /jumbo/manga/ ----------
 
-    /**
-     * Each update card is one <a href="/manga/<slug>/"> block containing
-     * an image, a title heading, a chapter heading and an
-     * "_update_ Added X minutes" line. We parse them per-block.
-     */
     parseUpdateCards(html: string): PartialSourceManga[] {
         const results: PartialSourceManga[] = []
         const seen = new Set<string>()
 
         const anchors =
-            html.match(/<a\b[^>]*href="[^"]*\/manga\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi) ??
-            []
+            html.match(
+                /<a\b[^>]*href="[^"]*\/manga\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+            ) ?? []
 
         for (const block of anchors) {
             const openEnd = block.indexOf('>')
@@ -182,33 +178,31 @@ export class Mgeko {
                 .replace(/^<a\b[^>]*>/i, '')
                 .replace(/<\/a>$/i, '')
 
-            // Skip cards without the "_update_" marker - they are
+            // Skip cards without "_update_" marker - those are
             // "Most Viewed Today" / "New" cards, not updates.
             if (!inner.includes('_update_')) {
                 continue
             }
             seen.add(slug)
 
-            // Title: first <h4> in the card
             const title =
                 this.stripTags(
                     inner.match(/<h4[^>]*>([\s\S]*?)<\/h4>/i)?.[1] ?? ''
                 ) || this.getAttr(openTag, 'title')
 
-            // Chapter: first <h5> ("Chapter 23-3-eng-li")
             const chapterLabel = this.stripTags(
                 inner.match(/<h5[^>]*>([\s\S]*?)<\/h5>/i)?.[1] ?? ''
             )
 
-            // Release time: "Added 35 minutes" etc.
             const addedText = this.stripTags(
                 inner.match(/Added\s+([^<]*?)</i)?.[1] ?? ''
             )
             const secondsAgo = this.relativeTimeToSeconds(addedText)
             const time =
-                secondsAgo > 0 ? Math.floor(Date.now() / 1000) - secondsAgo : 0
+                secondsAgo > 0
+                    ? Math.floor(Date.now() / 1000) - secondsAgo
+                    : 0
 
-            // Cover: first <img> in the card
             const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
             const image = this.imageSrcFromTag(imgTag)
 
@@ -216,16 +210,20 @@ export class Mgeko {
                 continue
             }
 
+            const chapterPart = chapterLabel.replace(/-eng-li$/i, '')
+            const subtitle = [
+                chapterPart ? 'Ch. ' + chapterPart : '',
+                time > 0 ? addedText : ''
+            ]
+                .filter((x) => x.length > 0)
+                .join(' · ')
+
             results.push(
                 App.createPartialSourceManga({
                     mangaId: slug,
                     title,
                     image,
-                    // "Ch. 23-3" style subtitle like your ToonTop grid,
-                    // plus the release time you asked for.
-                    subtitle: `${chapterLabel ? 'Ch. ' + chapterLabel.replace(/-eng-li$/i, '') : ''}${
-                        time > 0 ? ' · ' + addedText : ''
-                    }`.trim()
+                    subtitle
                 })
             )
         }
@@ -254,14 +252,12 @@ export class Mgeko {
                 html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? ''
             ) || mangaId
 
-        // "Author: [updating](...)" link
         const author = this.stripTags(
-            html.match(/Author:\s*<\/?[^>]*>\s*<a[^>]*>([\s\S]*?)<\/a>/i)?.[1] ??
-                html.match(/Author:?\s*([\w\s.-]+)/i)?.[1] ??
-                ''
+            html.match(
+                /Author:\s*<a\b[^>]*>([\s\S]*?)<\/a>/i
+            )?.[1] ?? ''
         )
 
-        // Genres block: links to /browse-comics/?genre_included=...
         const tags: Tag[] = []
         const seenGenres = new Set<string>()
         for (const block of html.match(
@@ -277,10 +273,10 @@ export class Mgeko {
             }
         }
 
-        // Summary: text after "The Summary is"
         let desc = this.stripTags(
-            html.match(/The Summary is\s*<\/?[a-z]*[^>]*>\s*([\s\S]*?)<\/p>/i)
-                ?.[1] ?? ''
+            html.match(
+                /The Summary is\s*(?:<\/?[a-z]*[^>]*>\s*)*([\s\S]*?)<\/p>/i
+            )?.[1] ?? ''
         )
         if (!desc || desc.length < 20) {
             for (const p of html.match(/<p[^>]*>[\s\S]*?<\/p>/gi) ?? []) {
@@ -292,7 +288,6 @@ export class Mgeko {
             }
         }
 
-        // Cover: image from imgsrv CDN (skip the placeholder)
         let image = ''
         for (const imgTag of html.match(
             /<img\b[^>]*imgsrv[^>]*>/gi
@@ -304,12 +299,12 @@ export class Mgeko {
             }
         }
 
-        // Status: "**Ongoing** Status"
         const rawStatus = this.stripTags(
-            html.match(/(\*\*)?(Ongoing|Completed|Hiatus)(\*\*)?\s*Status/i)
-                ?.[0] ?? ''
+            html.match(
+                /(Ongoing|Completed|Hiatus)\s*Status/i
+            )?.[1] ?? 'Ongoing'
         )
-        const status = rawStatus.toLowerCase().includes('completed')
+        const status = rawStatus.toLowerCase().startsWith('complet')
             ? 'Completed'
             : 'Ongoing'
 
@@ -346,14 +341,13 @@ export class Mgeko {
         let sortingIndex = 0
         const seenIds = new Set<string>()
 
-        // Chapter links: /reader/en/<manga>-chapter-N-eng-li/
         const anchors =
             html.match(
                 /<a\b[^>]*\/reader\/en\/[^"]*chapter-[0-9.-]+[^"]*"[^>]*>[\s\S]*?<\/a>/gi
             ) ?? []
 
         for (const block of anchors) {
-            const openEnd = block.indexOf('>)
+            const openEnd = block.indexOf('>')
             const openTag =
                 openEnd >= 0 ? block.slice(0, openEnd + 1) : block
             const href = this.getAttr(openTag, 'href')
@@ -364,9 +358,9 @@ export class Mgeko {
                 continue
             }
 
-            // "45-eng-li 13 hours, 28 minutes" -> name + time
-            const [chapterPart, ...rest] = label.split(/\s+/)
-            const numMatch = chapterPart?.match(/^([0-9][0-9.-]*)-eng-li$/i)
+            // Labels look like "45-eng-li 13 hours, 28 minutes"
+            const firstToken = label.split(/\s+/)[0] ?? ''
+            const numMatch = firstToken.match(/^([0-9][0-9.-]*)-eng-li$/i)
             const num = numMatch?.[1] ?? ''
             if (!num) {
                 continue
@@ -378,7 +372,7 @@ export class Mgeko {
             }
             seenIds.add(id)
 
-            const timeText = rest.join(' ')
+            const timeText = label.replace(firstToken, '').trim()
             const secondsAgo = this.relativeTimeToSeconds(timeText)
             const time =
                 secondsAgo > 0
@@ -448,7 +442,6 @@ export class Mgeko {
     }
 
     async getSearchTags(): Promise<TagSection[]> {
-        // Reuse the genres from a manga page's category links.
         const response = await this.requestManager.schedule(
             App.createRequest({
                 url: `${BASE}/browse-comics/`,
@@ -477,8 +470,6 @@ export class Mgeko {
     }
 
     async getSearchResults(query: SearchRequest): Promise<PagedResults> {
-        // mgeko's browse with a title filter:
-        // /browse-comics/?query=<title>
         const search = encodeURIComponent(query?.title ?? '')
         const response = await this.requestManager.schedule(
             App.createRequest({
@@ -488,10 +479,9 @@ export class Mgeko {
             1
         )
         this.checkResponseError(response)
-        const html = response.query ? '' : (response.data as string)
+        const html = response.data as string
 
-        // Browse cards don't have "_update_"; parse generically:
-        // /browse-comics/ links are also /manga/<slug>/ shaped.
+        // Browse cards don't have "_update_" markers; parse generically.
         const items = this.parseBrowseCards(html)
         return App.createPagedResults({ results: items })
     }
@@ -564,7 +554,6 @@ export class Mgeko {
     /**
      * The red expand-arrow grid. Pages through
      * /jumbo/manga/?results=<N*24>&filter=All
-     * as seen in the page's own pagination links.
      */
     async getViewMoreItems(
         homepageSectionId: string,

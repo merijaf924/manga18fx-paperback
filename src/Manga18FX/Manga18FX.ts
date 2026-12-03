@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const Manga18FXInfo: SourceInfo = {
-    version: '1.0.7',
+    version: '1.0.8',
     name: 'Manga18FX',
     description: 'Extension that pulls manga from manga18fx.com.',
     author: 'YourName',
@@ -119,7 +119,7 @@ export class Manga18FX {
         // The homepage has TWO sections: "HOT MANGA UPDATES" (first in
         // the HTML) and "LATEST MANGA UPDATES" (second). If the latest
         // heading exists, throw away everything before it so only the
-        // latest updates are collected - no hot titles mixed in.
+        // latest updates are collected.
         const latestIdx = html
             .toUpperCase()
             .indexOf('LATEST MANGA UPDATES')
@@ -342,7 +342,17 @@ export class Manga18FX {
             const name = this.stripTags(
                 block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
             )
-            if (!href || !name) {
+
+            // Skip the site's "Read First" / "Read Last" buttons -
+            // they are chapter links, but not chapter list entries.
+            if (
+                !name ||
+                /^read\s+(first|last)$/i.test(name.trim())
+            ) {
+                continue
+            }
+
+            if (!href) {
                 continue
             }
             const id = href

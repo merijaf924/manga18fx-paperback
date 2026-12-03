@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.0.1',
+    version: '1.0.2',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -103,9 +103,16 @@ export class Mgeko {
         const src =
             this.getAttr(imgTag, 'data-src') ||
             this.getAttr(imgTag, 'data-lazy-src') ||
+            this.getAttr(imgTag, 'data-original') ||
             this.getAttr(imgTag, 'src') ||
+            this.getAttr(imgTag, 'srcset').split(' ')[0] ||
             ''
-        if (!src || src.includes('placeholder')) {
+        if (
+            !src ||
+            src.includes('placeholder') ||
+            src.includes('loading') ||
+            src.includes('.svg')
+        ) {
             return ''
         }
         return this.absoluteImage(src)
@@ -113,8 +120,7 @@ export class Mgeko {
 
     /**
      * Convert mgeko's relative times ("Added 35 minutes",
-     * "1 hour, 24 minutes", "8 hours, 11 minutes", "1 week, 1 day")
-     * into seconds ago.
+     * "1 hour, 24 minutes", "1 week, 1 day") into seconds ago.
      */
     relativeTimeToSeconds(text: string): number {
         let seconds = 0
@@ -155,6 +161,17 @@ export class Mgeko {
 
     // ---------- update cards from /jumbo/manga/ ----------
 
+    /**
+     * Layout-tolerant update card parser. We no longer depend on any
+     * specific marker/icon/heading markup. A card is kept when:
+     *  - its anchor points at /manga/<slug>/
+     *  - its text contains an "Added ..." timestamp
+     *    (only the Updates tab cards have these - the Hot/New/Most
+     *    Viewed cards do not, so they are naturally excluded)
+     * Title comes from the anchor's title attribute, falling back to
+     * the longest text run inside the card. Chapter number comes from
+     * any "Chapter N" text. Cover from the first image tag.
+     */
     parseUpdateCards(html: string): PartialSourceManga[] {
         const results: PartialSourceManga[] = []
         const seen = new Set<string>()
@@ -177,43 +194,51 @@ export class Mgeko {
             const inner = block
                 .replace(/^<a\b[^>]*>/i, '')
                 .replace(/<\/a>$/i, '')
+            const text = this.stripTags(inner)
 
-            // Skip cards without "_update_" marker - those are
-            // "Most Viewed Today" / "New" cards, not updates.
-            if (!inner.includes('_update_')) {
+            // Only update cards carry an "Added ..." timestamp.
+            const addedMatch = text.match(/Added\s+([\d\s,]+?)(?:\s|$)/i)
+            if (!addedMatch) {
                 continue
             }
             seen.add(slug)
 
-            const title =
-                this.stripTags(
-                    inner.match(/<h4[^>]*>([\s\S]*?)<\/h4>/i)?.[1] ?? ''
-                ) || this.getAttr(openTag, 'title')
-
-            const chapterLabel = this.stripTags(
-                inner.match(/<h5[^>]*>([\s\S]*?)<\/h5>/i)?.[1] ?? ''
-            )
-
-            const addedText = this.stripTags(
-                inner.match(/Added\s+([^<]*?)</i)?.[1] ?? ''
-            )
+            const addedText = addedMatch[1]?.trim() ?? ''
             const secondsAgo = this.relativeTimeToSeconds(addedText)
             const time =
                 secondsAgo > 0
                     ? Math.floor(Date.now() / 1000) - secondsAgo
                     : 0
 
-            const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
-            const image = this.imageSrcFromTag(imgTag)
-
+            // Title: anchor title attr, else longest text chunk
+            let title = this.getAttr(openTag, 'title')
+            if (!title) {
+                const chunks = text.split(/\s*[|·]\s*/)
+                title = chunks.length > 0
+                    ? chunks.reduce((a, b) => (a.length >= b.length ? a : b), '')
+                    : ''
+            }
             if (!title || title.length < 2) {
                 continue
             }
 
-            const chapterPart = chapterLabel.replace(/-eng-li$/i, '')
+            // Chapter number: any "Chapter N(-eng-li)" text or
+            // a /reader/en/...-chapter-N link inside the card
+            let num = text.match(/Chapter\s+([0-9][0-9.\-]*)/i)?.[1] ?? ''
+            if (!num) {
+                num =
+                    inner.match(
+                        /chapter-([0-9][0-9.\-]*)-eng-li/i
+                    )?.[1] ?? ''
+            }
+
+            // Cover: first image inside the card
+            const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
+            const image = this.imageSrcFromTag(imgTag)
+
             const subtitle = [
-                chapterPart ? 'Ch. ' + chapterPart : '',
-                time > 0 ? addedText : ''
+                num ? 'Ch. ' + num : '',
+                addedText ? 'Added ' + addedText : ''
             ]
                 .filter((x) => x.length > 0)
                 .join(' · ')
@@ -253,9 +278,7 @@ export class Mgeko {
             ) || mangaId
 
         const author = this.stripTags(
-            html.match(
-                /Author:\s*<a\b[^>]*>([\s\S]*?)<\/a>/i
-            )?.[1] ?? ''
+            html.match(/Author:\s*<a\b[^>]*>([\s\S]*?)<\/a>/i)?.[1] ?? ''
         )
 
         const tags: Tag[] = []
@@ -293,16 +316,15 @@ export class Mgeko {
             /<img\b[^>]*imgsrv[^>]*>/gi
         ) ?? []) {
             const src = this.imageSrcFromTag(imgTag)
-            if (src && !src.includes('placeholder')) {
+            if (src) {
                 image = src
                 break
             }
         }
 
         const rawStatus = this.stripTags(
-            html.match(
-                /(Ongoing|Completed|Hiatus)\s*Status/i
-            )?.[1] ?? 'Ongoing'
+            html.match(/(Ongoing|Completed|Hiatus)\s*Status/i)?.[1] ??
+                'Ongoing'
         )
         const status = rawStatus.toLowerCase().startsWith('complet')
             ? 'Completed'
@@ -481,7 +503,6 @@ export class Mgeko {
         this.checkResponseError(response)
         const html = response.data as string
 
-        // Browse cards don't have "_update_" markers; parse generically.
         const items = this.parseBrowseCards(html)
         return App.createPagedResults({ results: items })
     }
@@ -506,11 +527,10 @@ export class Mgeko {
             const inner = block
                 .replace(/^<a\b[^>]*>/i, '')
                 .replace(/<\/a>$/i, '')
-            const title =
-                this.stripTags(
-                    inner.match(/<h[2-6][^>]*>([\s\S]*?)<\/h[2-6]>/i)?.[1] ??
-                        ''
-                ) || this.getAttr(openTag, 'title')
+            let title = this.getAttr(openTag, 'title')
+            if (!title) {
+                title = this.stripTags(inner)
+            }
             const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
             const image = this.imageSrcFromTag(imgTag)
             if (!title || title.length < 2) {
@@ -533,7 +553,7 @@ export class Mgeko {
     ): Promise<void> {
         const section = App.createHomeSection({
             id: 'latest_updates',
-            title: 'Recently Updated Manga Chapters',
+            title: 'Recently Updated',
             containsMoreItems: true,
             type: 'singleRowNormal'
         })

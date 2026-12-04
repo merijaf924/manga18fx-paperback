@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.0.5',
+    version: '1.0.6',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -226,6 +226,7 @@ export class Mgeko {
                 .replace(/<\/a>$/i, '')
             const text = this.stripTags(inner)
 
+            // Only update cards carry an "Added ..." timestamp.
             const addedMatch = text.match(/Added\s+([\d\s,]+?)(?:\s|$)/i)
             if (!addedMatch) {
                 continue
@@ -253,15 +254,15 @@ export class Mgeko {
                 continue
             }
 
-            // FIX: same trailing-hyphen bug - capture digits/dots only
             let num =
                 inner.match(
                     /chapter-([0-9]+(?:\.[0-9]+)?)/i
                 )?.[1] ?? ''
             if (!num) {
                 num =
-                    text.match(/Chapter\s+([0-9]+(?:\.[0-9]+)?)/i)?.[1] ??
-                    ''
+                    text.match(
+                        /Chapter\s+([0-9]+(?:\.[0-9]+)?)/i
+                    )?.[1] ?? ''
             }
 
             const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
@@ -430,9 +431,7 @@ export class Mgeko {
                 continue
             }
 
-            // FIX: capture ONLY the number (digits, optional .5 style),
-            // NOT the trailing "-eng-li" hyphen. Old pattern
-            // [0-9.\-]* swallowed the hyphen -> Number("5-") = NaN -> 0
+            // Capture ONLY the number (digits, optional .5 style)
             const num =
                 href.match(/chapter-([0-9]+(?:\.[0-9]+)?)/i)?.[1] ?? ''
             if (!num) {
@@ -469,7 +468,7 @@ export class Mgeko {
                 id,
                 langCode: 'en',
                 chapNum: Number(num) || 0,
-                // Empty name -> the app shows just "Ch. 5" / "Ch. 6"
+                // Empty name -> the app shows just "Ch. N"
                 name: '',
                 time,
                 sortingIndex,
@@ -636,6 +635,12 @@ export class Mgeko {
         sectionCallback(section)
     }
 
+    /**
+     * THE FIX: the site's `results` parameter IS the page number.
+     * Verified by direct fetch: ?results=2&filter=All returns
+     * "2 / 7" with different manga than page 1. Page N =
+     * ?results=N&filter=All. (Old wrong formula: (page-1)*24.)
+     */
     async getViewMoreItems(
         homepageSectionId: string,
         metadata?: PageMetadata
@@ -650,7 +655,7 @@ export class Mgeko {
         const url =
             page === 1
                 ? `${BASE}/jumbo/manga/`
-                : `${BASE}/jumbo/manga/?results=${(page - 1) * 24}&filter=All`
+                : `${BASE}/jumbo/manga/?results=${page}&filter=All`
 
         const response = await this.requestManager.schedule(
             App.createRequest({ url, method: 'GET' }),
@@ -659,8 +664,10 @@ export class Mgeko {
         this.checkResponseError(response)
         const items = this.parseUpdateCards(response.data as string)
 
+        // The site says "N / 7" - stop after page 7 of results.
+        // (A generous +  buffer in case they add more pages later.)
         const nextMetadata: PageMetadata | undefined =
-            items.length > 0 ? { page: page + 1 } : undefined
+            items.length > 0 && page < 10 ? { page: page + 1 } : undefined
 
         return App.createPagedResults({
             results: items,

@@ -763,7 +763,7 @@ var _Sources = (() => {
   // src/Mgeko/Mgeko.ts
   var BASE = "https://www.mgeko.cc";
   var MgekoInfo = {
-    version: "1.0.5",
+    version: "1.0.6",
     name: "Mgeko",
     description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
@@ -958,7 +958,9 @@ var _Sources = (() => {
           /chapter-([0-9]+(?:\.[0-9]+)?)/i
         )?.[1] ?? "";
         if (!num) {
-          num = text.match(/Chapter\s+([0-9]+(?:\.[0-9]+)?)/i)?.[1] ?? "";
+          num = text.match(
+            /Chapter\s+([0-9]+(?:\.[0-9]+)?)/i
+          )?.[1] ?? "";
         }
         const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
         const image = this.imageSrcFromTag(imgTag);
@@ -1125,7 +1127,7 @@ var _Sources = (() => {
           id,
           langCode: "en",
           chapNum: Number(num) || 0,
-          // Empty name -> the app shows just "Ch. 5" / "Ch. 6"
+          // Empty name -> the app shows just "Ch. N"
           name: "",
           time,
           sortingIndex,
@@ -1259,6 +1261,12 @@ var _Sources = (() => {
       section.items = this.parseUpdateCards(response.data);
       sectionCallback(section);
     }
+    /**
+     * THE FIX: the site's `results` parameter IS the page number.
+     * Verified by direct fetch: ?results=2&filter=All returns
+     * "2 / 7" with different manga than page 1. Page N =
+     * ?results=N&filter=All. (Old wrong formula: (page-1)*24.)
+     */
     async getViewMoreItems(homepageSectionId, metadata) {
       if (homepageSectionId !== "latest_updates") {
         throw new Error(
@@ -1266,14 +1274,14 @@ var _Sources = (() => {
         );
       }
       const page = metadata?.page ?? 1;
-      const url = page === 1 ? `${BASE}/jumbo/manga/` : `${BASE}/jumbo/manga/?results=${(page - 1) * 24}&filter=All`;
+      const url = page === 1 ? `${BASE}/jumbo/manga/` : `${BASE}/jumbo/manga/?results=${page}&filter=All`;
       const response = await this.requestManager.schedule(
         App.createRequest({ url, method: "GET" }),
         1
       );
       this.checkResponseError(response);
       const items = this.parseUpdateCards(response.data);
-      const nextMetadata = items.length > 0 ? { page: page + 1 } : void 0;
+      const nextMetadata = items.length > 0 && page < 10 ? { page: page + 1 } : void 0;
       return App.createPagedResults({
         results: items,
         metadata: nextMetadata

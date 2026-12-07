@@ -764,7 +764,7 @@ var _Sources = (() => {
   var BASE = "https://allporncomic.com";
   var PATH = "/porncomic";
   var AllPornComicInfo = {
-    version: "1.0.6",
+    version: "1.0.7",
     name: "AllPornComic",
     description: "Extension that pulls comics from allporncomic.com.",
     author: "YourName",
@@ -785,7 +785,7 @@ var _Sources = (() => {
         /&#x([0-9a-f]+);/gi,
         (_m, h) => String.fromCharCode(parseInt(h, 16))
       ).replace(
-        /&#(\d+);g/,
+        /&#(\d+);/g,
         (_m, d) => String.fromCharCode(parseInt(d, 10))
       ).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ").trim();
     }
@@ -808,13 +808,6 @@ var _Sources = (() => {
         return parts[1] ?? "";
       }
       return "";
-    }
-    chapterPartsFromHref(href) {
-      if (!href || typeof href !== "string") {
-        return [];
-      }
-      const clean = href.split("?")[0].replace(/\/$/, "");
-      return clean.replace(/^https?:\/\/[^/]+/, "").split("/").filter((x) => x.length > 0);
     }
     absoluteImage(src) {
       if (!src) {
@@ -964,12 +957,19 @@ var _Sources = (() => {
         })
       });
     }
-    /**
-     * THE FIX #1: parse one page's chapter links into the given
-     * maps WITHOUT recording shortcut-button hrefs as seen - so
-     * the real chapter link that shares the href survives.
-     */
-    collectChaptersFromHtml(html, mangaId, seenIds, order) {
+    async getChapters(mangaId) {
+      const response = await this.requestManager.schedule(
+        App.createRequest({
+          url: `${BASE}${PATH}/${mangaId}/`,
+          method: "GET"
+        }),
+        1
+      );
+      this.checkResponseError(response);
+      const html = response.data;
+      const chapters = [];
+      let sortingIndex = 0;
+      const seenIds = /* @__PURE__ */ new Set();
       const anchors = html.match(
         /<a\b[^>]*href="[^"]*\/porncomic\/[^"]+\/[^"]+"[^>]*>[\s\S]*?<\/a>/gi
       ) ?? [];
@@ -987,7 +987,8 @@ var _Sources = (() => {
         if (nameLower.startsWith("start reading") || nameLower.startsWith("latest chapter") || nameLower.startsWith("read first") || nameLower.startsWith("read last") || nameLower.startsWith("first chapter") || nameLower.startsWith("last chapter")) {
           continue;
         }
-        const parts = this.chapterPartsFromHref(href);
+        const clean = href.split("?")[0].replace(/\/$/, "");
+        const parts = clean.replace(/^https?:\/\/[^/]+/, "").split("/").filter((x) => x.length > 0);
         if (parts.length !== 3) {
           continue;
         }
@@ -999,79 +1000,23 @@ var _Sources = (() => {
           continue;
         }
         seenIds.add(id);
-        order.push(block);
-      }
-    }
-    async getChapters(mangaId) {
-      const urls = [
-        `${BASE}${PATH}/${mangaId}/`,
-        `${BASE}${PATH}/${mangaId}/?load=wp-manga&action=load_all_chapters`,
-        `${BASE}${PATH}/${mangaId}/?load=all-chapters`
-      ];
-      let bestOrder = [];
-      let bestSeen = /* @__PURE__ */ new Set();
-      for (const u of urls) {
-        const order = [];
-        const seen = /* @__PURE__ */ new Set();
-        let resp;
-        try {
-          resp = await this.requestManager.schedule(
-            App.createRequest({ url: u, method: "GET" }),
-            1
-          );
-        } catch {
-          continue;
-        }
-        if (resp.status !== 200) {
-          continue;
-        }
-        this.collectChaptersFromHtml(
-          resp.data,
-          mangaId,
-          seen,
-          order
-        );
-        if (order.length > bestOrder.length) {
-          bestOrder = order;
-          bestSeen = seen;
-        }
-        if (order.length > 0 && u === urls[0] && order.length >= 10) {
-          break;
-        }
-      }
-      const chapters = [];
-      let sortingIndex = 0;
-      for (const block of bestOrder) {
-        const openEnd = block.indexOf(">");
-        const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
-        const href = this.getAttr(openTag, "href");
-        let name = this.stripTags(
-          block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
-        );
-        if (!href || !name) {
-          continue;
-        }
-        const parts = this.chapterPartsFromHref(href);
-        const id = `/${parts[0]}/${parts[1]}/${parts[2]}`;
         name = name.replace(/^\d+\s*pages?\s+/i, "").trim();
         let num = "";
-        const nameNum = name.match(
-          /(?:^|\s)(?:ch\.?|chapter)?\s*([0-9]+(?:\.[0-9]+)?)/i
+        const slugLead = (parts[2] ?? "").match(
+          /^([0-9]+(?:\.[0-9]+)?)-/
         );
         const hrefNum = (parts[2] ?? "").match(
           /chapter-([0-9]+(?:\.[0-9]+)?)/i
         );
-        if (hrefNum?.[1]) {
+        const nameNum = name.match(
+          /(?:^|\s)(?:ch\.?|chapter)?\s*([0-9]+(?:\.[0-9]+)?)/i
+        );
+        if (slugLead?.[1]) {
+          num = slugLead[1];
+        } else if (hrefNum?.[1]) {
           num = hrefNum[1];
         } else if (nameNum?.[1]) {
           num = nameNum[1];
-        } else {
-          const slugLead = (parts[2] ?? "").match(
-            /^([0-9]+(?:\.[0-9]+)?)-/
-          );
-          if (slugLead?.[1]) {
-            num = slugLead[1];
-          }
         }
         chapters.push({
           id,

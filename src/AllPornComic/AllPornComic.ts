@@ -26,7 +26,7 @@ interface PageMetadata {
 }
 
 export const AllPornComicInfo: SourceInfo = {
-    version: '1.0.5',
+    version: '1.0.6',
     name: 'AllPornComic',
     description: 'Extension that pulls comics from allporncomic.com.',
     author: 'YourName',
@@ -48,7 +48,7 @@ export class AllPornComic {
             .replace(/&#x([0-9a-f]+);/gi, (_m, h: string) =>
                 String.fromCharCode(parseInt(h, 16))
             )
-            .replace(/&#(\d+);/g, (_m, d: string) =>
+            .replace(/&#(\d+);g/, (_m, d: string) =>
                 String.fromCharCode(parseInt(d, 10))
             )
             .replace(/&quot;/g, '"')
@@ -84,6 +84,17 @@ export class AllPornComic {
             return parts[1] ?? ''
         }
         return ''
+    }
+
+    chapterPartsFromHref(href: string): string[] {
+        if (!href || typeof href !== 'string') {
+            return []
+        }
+        const clean = href.split('?')[0].replace(/\/$/, '')
+        return clean
+            .replace(/^https?:\/\/[^/]+/, '')
+            .split('/')
+            .filter((x) => x.length > 0)
     }
 
     absoluteImage(src: string): string {
@@ -281,21 +292,17 @@ export class AllPornComic {
         })
     }
 
-    async getChapters(mangaId: string): Promise<Chapter[]> {
-        const response = await this.requestManager.schedule(
-            App.createRequest({
-                url: `${BASE}${PATH}/${mangaId}/`,
-                method: 'GET'
-            }),
-            1
-        )
-        this.checkResponseError(response)
-        const html = response.data as string
-
-        const chapters: Chapter[] = []
-        let sortingIndex = 0
-        const seenIds = new Set<string>()
-
+    /**
+     * THE FIX #1: parse one page's chapter links into the given
+     * maps WITHOUT recording shortcut-button hrefs as seen - so
+     * the real chapter link that shares the href survives.
+     */
+    collectChaptersFromHtml(
+        html: string,
+        mangaId: string,
+        seenIds: Set<string>,
+        order: string[]
+    ): void {
         const anchors =
             html.match(
                 /<a\b[^>]*href="[^"]*\/porncomic\/[^"]+\/[^"]+"[^>]*>[\s\S]*?<\/a>/gi
@@ -313,6 +320,9 @@ export class AllPornComic {
                 continue
             }
 
+            // Shortcut buttons: skip by name AND do NOT record
+            // their href - previously recording them swallowed
+            // the real newest/oldest chapter links.
             const nameLower = name.toLowerCase().replace(/[^a-z ]/g, '')
             if (
                 nameLower.startsWith('start reading') ||
@@ -325,11 +335,7 @@ export class AllPornComic {
                 continue
             }
 
-            const clean = href.split('?')[0].replace(/\/$/, '')
-            const parts = clean
-                .replace(/^https?:\/\/[^/]+/, '')
-                .split('/')
-                .filter((x) => x.length > 0)
+            const parts = this.chapterPartsFromHref(href)
             if (parts.length !== 3) {
                 continue
             }
@@ -344,6 +350,71 @@ export class AllPornComic {
                 continue
             }
             seenIds.add(id)
+            order.push(block)
+
+            // (keep parsing below minimal - store raw block)
+        }
+    }
+
+    async getChapters(mangaId: string): Promise<Chapter[]> {
+        // THE FIX #2: fetch the comic page, and if the chapter list
+        // looks partial (site lazy-loads older chapters), also try
+        // the "load all" AJAX variants Madara uses.
+        const urls = [
+            `${BASE}${PATH}/${mangaId}/`,
+            `${BASE}${PATH}/${mangaId}/?load=wp-manga&action=load_all_chapters`,
+            `${BASE}${PATH}/${mangaId}/?load=all-chapters`
+        ]
+
+        let bestOrder: string[] = []
+        let bestSeen = new Set<string>()
+        for (const u of urls) {
+            const order: string[] = []
+            const seen = new Set<string>()
+            let resp: Response | undefined
+            try {
+                resp = await this.requestManager.schedule(
+                    App.createRequest({ url: u, method: 'GET' }),
+                    1
+                )
+            } catch {
+                continue
+            }
+            if (resp.status !== 200) {
+                continue
+            }
+            this.collectChaptersFromHtml(
+                resp.data as string,
+                mangaId,
+                seen,
+                order
+            )
+            if (order.length > bestOrder.length) {
+                bestOrder = order
+                bestSeen = seen
+            }
+            // Early exit if we got a full list on the first try
+            if (order.length > 0 && u === urls[0] && order.length >= 10) {
+                break
+            }
+        }
+
+        const chapters: Chapter[] = []
+        let sortingIndex = 0
+        for (const block of bestOrder) {
+            const openEnd = block.indexOf('>')
+            const openTag =
+                openEnd >= 0 ? block.slice(0, openEnd + 1) : block
+            const href = this.getAttr(openTag, 'href')
+            let name = this.stripTags(
+                block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
+            )
+            if (!href || !name) {
+                continue
+            }
+
+            const parts = this.chapterPartsFromHref(href)
+            const id = `/${parts[0]}/${parts[1]}/${parts[2]}`
 
             name = name.replace(/^\d+\s*pages?\s+/i, '').trim()
 
@@ -354,17 +425,18 @@ export class AllPornComic {
             const hrefNum = (parts[2] ?? '').match(
                 /chapter-([0-9]+(?:\.[0-9]+)?)/i
             )
-            if (nameNum?.[1]) {
-                num = nameNum[1]
-            } else if (hrefNum?.[1]) {
+            // THE FIX #3: prefer the number from the HREF slug -
+            // "11-dismissed" -> 11 - the name text is inconsistent.
+            if (hrefNum?.[1]) {
                 num = hrefNum[1]
-            }
-            if (name.toLowerCase().includes('pages')) {
-                const pageMatch = name.match(
-                    /([0-9]+(?:\.[0-9]+)?)\s*pages/i
+            } else if (nameNum?.[1]) {
+                num = nameNum[1]
+            } else {
+                const slugLead = (parts[2] ?? '').match(
+                    /^([0-9]+(?:\.[0-9]+)?)-/
                 )
-                if (pageMatch?.[1] && num === pageMatch[1]) {
-                    num = hrefNum?.[1] ?? ''
+                if (slugLead?.[1]) {
+                    num = slugLead[1]
                 }
             }
 

@@ -764,7 +764,7 @@ var _Sources = (() => {
   var BASE = "https://allporncomic.com";
   var PATH = "/porncomic";
   var AllPornComicInfo = {
-    version: "1.0.7",
+    version: "1.0.8",
     name: "AllPornComic",
     description: "Extension that pulls comics from allporncomic.com.",
     author: "YourName",
@@ -810,23 +810,20 @@ var _Sources = (() => {
       return "";
     }
     absoluteImage(src) {
-      if (!src) {
+      if (!src || !/^https?:\/\//.test(src)) {
+        if (src && src.startsWith("/")) {
+          return encodeURI(this.decodeEntities(BASE + src));
+        }
         return "";
       }
-      let full = src;
-      if (full.startsWith("//")) {
-        full = "https:" + full;
-      } else if (!full.startsWith("http")) {
-        full = BASE + full;
-      }
-      return encodeURI(this.decodeEntities(full));
+      return encodeURI(this.decodeEntities(src));
     }
     imageSrcFromTag(imgTag) {
       if (!imgTag) {
         return "";
       }
       const src = this.getAttr(imgTag, "data-src") || this.getAttr(imgTag, "data-lazy-src") || this.getAttr(imgTag, "data-original") || this.getAttr(imgTag, "src") || this.getAttr(imgTag, "srcset").split(" ")[0] || "";
-      if (!src || src.includes("dflazy") || src.includes("placeholder") || src.includes("loading")) {
+      if (!src || src.startsWith("data:") || src.includes("dflazy") || src.includes("placeholder") || src.includes("loading")) {
         return "";
       }
       return this.absoluteImage(src);
@@ -1054,52 +1051,31 @@ var _Sources = (() => {
         1
       );
       this.checkResponseError(response);
-      const html = response.data;
+      let html = response.data;
+      const relIdx = html.search(
+        /class="[^"]*(?:related|recommend)[^"]*"/i
+      );
+      if (relIdx > 0) {
+        html = html.slice(0, relIdx);
+      }
       const pages = [];
       const seen = /* @__PURE__ */ new Set();
-      for (const imgTag of html.match(
-        /<img\b[^>]*class="[^"]*wp-manga-chapter-img[^"]*"[^>]*>/gi
-      ) ?? []) {
-        const src = this.imageSrcFromTag(imgTag);
-        if (src && src.includes("/WP-manga/data/") && !seen.has(src)) {
-          seen.add(src);
-          pages.push(src);
+      const urls = html.match(
+        /https?:\/\/[^"'\s)]+\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
+      ) ?? [];
+      for (const pageUrl of urls) {
+        if (pageUrl.includes("mdr-chapter-thumbs") || pageUrl.includes("manga_covers") || pageUrl.includes("default-placeholder")) {
+          continue;
         }
-      }
-      if (pages.length === 0) {
-        const urls = html.match(
-          /https?:\/\/[^"'\s)]+\/wp-content\/uploads\/WP-manga\/data\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
-        ) ?? [];
-        for (const pageUrl of urls) {
-          const base = this.decodeEntities(pageUrl).replace(
-            /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
-            ""
-          );
-          if (seen.has(base)) {
-            continue;
-          }
-          seen.add(base);
-          pages.push(encodeURI(base));
+        const base = this.decodeEntities(pageUrl).replace(
+          /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
+          ""
+        );
+        if (seen.has(base)) {
+          continue;
         }
-      }
-      if (pages.length === 0) {
-        const urls = html.match(
-          /https?:\/\/[^"'\s)]+\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
-        ) ?? [];
-        for (const pageUrl of urls) {
-          if (pageUrl.includes("mdr-chapter-thumbs") || pageUrl.includes("manga_covers") || pageUrl.includes("default-placeholder")) {
-            continue;
-          }
-          const base = this.decodeEntities(pageUrl).replace(
-            /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
-            ""
-          );
-          if (seen.has(base)) {
-            continue;
-          }
-          seen.add(base);
-          pages.push(encodeURI(base));
-        }
+        seen.add(base);
+        pages.push(encodeURI(base));
       }
       if (pages.length === 0) {
         throw new Error(

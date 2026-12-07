@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.1.1',
+    version: '1.1.2',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -58,7 +58,6 @@ export class Mgeko {
             .replace(/&gt;/g, '>')
             .replace(/&amp;/g, '&')
             .replace(/&nbsp;/gi, ' ')
-            // Also normalize raw non-breaking spaces to normal ones
             .replace(/\u00a0/g, ' ')
             .trim()
     }
@@ -165,19 +164,23 @@ export class Mgeko {
     }
 
     /**
-     * THE NEW APPROACH: return a short human-readable AGE string
-     * ("55 min", "2 wk", "1 yr 2 mo") for the chapter's NAME,
-     * instead of a unix timestamp for the time field. The time
-     * display on this app build ignores/computes time weirdly, so
-     * we sidestep it entirely: the age is baked into the name.
+     * Short human-readable age for the chapter NAME, extracted
+     * from the chapter's raw <a> block. Sources, in order:
+     *   1. <time> inner relative text ("1 hour, 3 minutes")
+     *   2. "Added ..." text
+     *   3. bare relative text after the label
+     *   4. the datetime="..." attribute, converted to an age
      */
     extractChapterAge(block: string): string {
-        // 1. <time> inner relative text: "1 hour, 3 minutes"
+        // 1. <time> inner relative text
         const timeInner = this.stripTags(
             block.match(/<time\b[^>]*>([\s\S]*?)<\/time>/i)?.[1] ?? ''
         )
         if (timeInner) {
-            return this.shortenAge(timeInner)
+            const s = this.relativeTimeToSeconds(timeInner)
+            if (s > 0) {
+                return this.secondsToShortAge(s)
+            }
         }
 
         // 2. "Added ..." text
@@ -185,23 +188,29 @@ export class Mgeko {
             /Added\s+((?:\d+\s*[a-z]+[\s,]*)+)/i
         )?.[1]
         if (added) {
-            return this.shortenAge(added)
+            const s = this.relativeTimeToSeconds(added)
+            if (s > 0) {
+                return this.secondsToShortAge(s)
+            }
         }
 
-        // 3. Bare relative text after the label:
-        //    "18-eng-li 55 minutes"
+        // 3. bare relative text after the label
         const bare = this.stripTags(block).match(
             /(?:^|\s)[0-9.\-]+[-\w]*\s+((?:\d+\s*(?:second|minute|hour|day|week|month|year)s?[\s,]*)+)/i
         )?.[1]
         if (bare) {
-            return this.shortenAge(bare)
+            const s = this.relativeTimeToSeconds(bare)
+            if (s > 0) {
+                return this.secondsToShortAge(s)
+            }
         }
 
-        // 4. Absolute datetime attribute -> age from now
+        // 4. datetime attribute -> age from now
         const dtAttr = this.decodeEntities(
             block.match(/datetime="([^"]+)"/i)?.[1] ?? ''
         )
         if (dtAttr) {
+            // ISO first
             const iso = dtAttr.match(
                 /(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/
             )
@@ -220,6 +229,7 @@ export class Mgeko {
                     return this.secondsToShortAge(diff)
                 }
             }
+            // Site format: "Dec. 7, 2026, 5:37 a.m."
             const months: Record<string, number> = {
                 jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
                 jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11
@@ -259,16 +269,7 @@ export class Mgeko {
         return ''
     }
 
-    /** "55 minutes" -> "55 min ago"; "2 weeks, 6 days" -> "2 wk 6 d ago" */
-    shortenAge(text: string): string {
-        const s = this.relativeTimeToSeconds(text)
-        if (s <= 0) {
-            return ''
-        }
-        return this.secondsToShortAge(s)
-    }
-
-    /** seconds -> "55 min ago" / "2 wk 6 d ago" / "1 yr 2 mo ago" */
+    /** seconds -> "55 min ago" / "2 wk 6 d ago" etc. */
     secondsToShortAge(s: number): string {
         if (s < 60) {
             return `${s} sec ago`
@@ -516,7 +517,6 @@ export class Mgeko {
                     url: `${BASE}/manga/${mangaId}/`,
                     method: 'GET'
                 }),
-            ),
                 1
             )
             this.checkResponseError(response)
@@ -553,15 +553,15 @@ export class Mgeko {
             }
             seenIds.add(id)
 
-            // THE NEW APPROACH: bake the age into the chapter NAME
-            // so it's always visible no matter how the app renders
-            // the time field. "Ch. 18 · 55 min ago"
+            // Bake the age into the name: "Ch. 18" shows with the
+            // age text beside it. time stays 0 (app renders it as
+            // a ticking clock we can't control).
             const age = this.extractChapterAge(block)
             chapters.push({
                 id,
                 langCode: 'en',
                 chapNum: Number(num) || 0,
-                name: age ? `${age}` : '',
+                name: age,
                 time: 0,
                 sortingIndex,
                 volume: 0,

@@ -26,7 +26,7 @@ interface PageMetadata {
 }
 
 export const AllPornComicInfo: SourceInfo = {
-    version: '1.0.1',
+    version: '1.0.5',
     name: 'AllPornComic',
     description: 'Extension that pulls comics from allporncomic.com.',
     author: 'YourName',
@@ -82,7 +82,6 @@ export class AllPornComic {
             .replace(/^https?:\/\/[^/]+/, '')
             .split('/')
             .filter((x) => x.length > 0)
-        // /porncomic/<slug> (relative) OR https://site/porncomic/<slug>
         if (parts.length === 2 && parts[0] === 'porncomic') {
             return parts[1] ?? ''
         }
@@ -126,13 +125,6 @@ export class AllPornComic {
 
     // ---------- card parsing ----------
 
-    /**
-     * Madara cards are TWO separate <a> tags per comic:
-     *   1. cover:  <a href=".../porncomic/<slug>/"><img ...></a>
-     *   2. title:  <a href=".../porncomic/<slug>/">Title</a>
-     *              (often wrapping a heading)
-     * Collect covers and titles per slug independently, then merge.
-     */
     parseCards(html: string): PartialSourceManga[] {
         const covers: Record<string, string> = {}
         const titles: Record<string, string> = {}
@@ -156,7 +148,6 @@ export class AllPornComic {
                 .replace(/^<a\b[^>]*>/i, '')
                 .replace(/<\/a>$/i, '')
 
-            // Cover: link wrapping an image
             if (!covers[slug]) {
                 const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
                 const image = this.imageSrcFromTag(imgTag)
@@ -165,7 +156,6 @@ export class AllPornComic {
                 }
             }
 
-            // Title: heading inside the link, title attr, or link text
             if (!titles[slug]) {
                 let title =
                     this.stripTags(
@@ -230,7 +220,6 @@ export class AllPornComic {
                     ''
             ) || mangaId
 
-        // Real genre links only - skips the "ALL GENRES" dropdown
         const tags: Tag[] = []
         const seenGenres = new Set<string>()
         for (const block of html.match(
@@ -301,280 +290,4 @@ export class AllPornComic {
     async getChapters(mangaId: string): Promise<Chapter[]> {
         const response = await this.requestManager.schedule(
             App.createRequest({
-                url: `${BASE}${PATH}/${mangaId}/`,
-                method: 'GET'
-            }),
-            1
-        )
-        this.checkResponseError(response)
-        const html = response.data as string
-
-        const chapters: Chapter[] = []
-        let sortingIndex = 0
-        const seenIds = new Set<string>()
-
-        // Madara chapter list links:
-        // /porncomic/<this-slug>/<chapter-slug>/
-        const anchors =
-            html.match(
-                /<a\b[^>]*href="[^"]*\/porncomic\/[^"]+\/[^"]+"[^>]*>[\s\S]*?<\/a>/gi
-            ) ?? []
-
-        for (const block of anchors) {
-            const openEnd = block.indexOf('>')
-            const openTag =
-                openEnd >= 0 ? block.slice(0, openEnd + 1) : block
-            const href = this.getAttr(openTag, 'href')
-            const name = this.stripTags(
-                block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
-            )
-            if (!href || !name) {
-                continue
-            }
-
-            const clean = href.split('?')[0].replace(/\/$/, '')
-            const parts = clean
-                .replace(/^https?:\/\/[^/]+/, '')
-                .split('/')
-                .filter((x) => x.length > 0)
-            if (parts.length !== 3) {
-                continue
-            }
-            if (
-                parts[0] !== 'porncomic' ||
-                (parts[1] ?? '') !== mangaId
-            ) {
-                continue
-            }
-            const id = `/${parts[0]}/${parts[1]}/${parts[2]}`
-            if (seenIds.has(id)) {
-                continue
-            }
-            seenIds.add(id)
-
-            // Number from "Ch. 152" / "1 . The Red Comet" / "1.5 . Jasmin"
-            let num = ''
-            const numMatch = name.match(
-                /^Ch\.?\s*([0-9]+(?:\.[0-9]+)?)/i
-            )
-            if (numMatch?.[1]) {
-                num = numMatch[1]
-            } else {
-                const leading = name.match(
-                    /^([0-9]+(?:\.[0-9]+)?)\s*[.\-]/
-                )
-                if (leading?.[1]) {
-                    num = leading[1]
-                } else {
-                    num =
-                        (parts[2] ?? '').match(
-                            /chapter-([0-9]+(?:\.[0-9]+)?)/i
-                        )?.[1] ?? ''
-                }
-            }
-
-            chapters.push({
-                id,
-                langCode: 'en',
-                chapNum: num ? Number(num) || 0 : 0,
-                name,
-                time: 0,
-                sortingIndex,
-                volume: 0,
-                group: ''
-            })
-            sortingIndex--
-        }
-
-        if (chapters.length === 0) {
-            // Single-chapter comic fallback
-            chapters.push({
-                id: `${PATH}/${mangaId}`,
-                langCode: 'en',
-                chapNum: 1,
-                name: 'Complete',
-                time: 0,
-                sortingIndex: 0,
-                volume: 0,
-                group: ''
-            })
-        }
-        return chapters
-            .map((chapter) => {
-                chapter.sortingIndex += chapters.length
-                return App.createChapter(chapter)
-            })
-            .reverse()
-    }
-
-    async getChapterDetails(
-        mangaId: string,
-        chapterId: string
-    ): Promise<ChapterDetails> {
-        const url = chapterId.startsWith('http')
-            ? chapterId
-            : `${BASE}${chapterId}/`
-        const response = await this.requestManager.schedule(
-            App.createRequest({ url, method: 'GET' }),
-            1
-        )
-        this.checkResponseError(response)
-        let html = response.data as string
-
-        // Cut related/recommendation blocks so their covers don't
-        // leak in as extra pages.
-        const relIdx = html.search(
-            /class="[^"]*(?:related|recommend)[^"]*"/i
-        )
-        if (relIdx > 0) {
-            html = html.slice(0, relIdx)
-        }
-
-        const pages: string[] = []
-        const seen = new Set<string>()
-        const urls =
-            html.match(
-                /https?:\/\/[^"'\s)]+\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
-            ) ?? []
-        for (const pageUrl of urls) {
-            const base = this.decodeEntities(pageUrl).replace(
-                /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
-                ''
-            )
-            if (seen.has(base)) {
-                continue
-            }
-            seen.add(base)
-            pages.push(encodeURI(base))
-        }
-
-        if (pages.length === 0) {
-            throw new Error(
-                `Could not parse any pages for chapter: ${chapterId}`
-            )
-        }
-        return App.createChapterDetails({ id: chapterId, mangaId, pages })
-    }
-
-    async getSearchTags(): Promise<TagSection[]> {
-        const response = await this.requestManager.schedule(
-            App.createRequest({
-                url: `${BASE}${PATH}/`,
-                method: 'GET'
-            }),
-            1
-        )
-        this.checkResponseError(response)
-        const html = response.data as string
-
-        const tags: Tag[] = []
-        const seen = new Set<string>()
-        for (const block of html.match(
-            /<a\b[^>]*href="[^"]*(?:-genre|\/genre\/)[^"]*"[^>]*>[\s\S]*?<\/a>/gi
-        ) ?? []) {
-            const label = this.stripTags(
-                block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
-            )
-            const lower = label.toLowerCase()
-            if (
-                label &&
-                label.length > 1 &&
-                label.length < 25 &&
-                !seen.has(lower) &&
-                lower !== 'all genres' &&
-                lower !== 'genres'
-            ) {
-                seen.add(lower)
-                tags.push(App.createTag({ id: lower, label }))
-            }
-        }
-        return [App.createTagSection({ id: '0', label: 'genres', tags })]
-    }
-
-    async getSearchResults(query: SearchRequest): Promise<PagedResults> {
-        const search = encodeURIComponent(query?.title ?? '')
-        const response = await this.requestManager.schedule(
-            App.createRequest({
-                url: `${BASE}${PATH}/?s=${search}`,
-                method: 'GET'
-            }),
-            1
-        )
-        this.checkResponseError(response)
-        const items = this.parseCards(response.data as string)
-        return App.createPagedResults({ results: items })
-    }
-
-    async getHomePageSections(
-        sectionCallback: (section: HomeSection) => void
-    ): Promise<void> {
-        const section = App.createHomeSection({
-            id: 'latest_updates',
-            title: 'Latest Comics',
-            containsMoreItems: true,
-            type: 'singleRowNormal'
-        })
-        sectionCallback(section)
-
-        const response = await this.requestManager.schedule(
-            App.createRequest({
-                url: `${BASE}${PATH}/`,
-                method: 'GET'
-            }),
-            1
-        )
-        this.checkResponseError(response)
-        section.items = this.parseCards(response.data as string)
-        sectionCallback(section)
-    }
-
-    async getViewMoreItems(
-        homepageSectionId: string,
-        metadata?: PageMetadata
-    ): Promise<PagedResults> {
-        if (homepageSectionId !== 'latest_updates') {
-            throw new Error(
-                `Invalid homepageSectionId: ${homepageSectionId}`
-            )
-        }
-
-        const page: number = metadata?.page ?? 1
-        const url =
-            page === 1
-                ? `${BASE}${PATH}/`
-                : `${BASE}${PATH}/page/${page}/`
-
-        const response = await this.requestManager.schedule(
-            App.createRequest({ url, method: 'GET' }),
-            1
-        )
-        this.checkResponseError(response)
-        const items = this.parseCards(response.data as string)
-
-        const nextMetadata: PageMetadata | undefined =
-            items.length > 0 ? { page: page + 1 } : undefined
-
-        return App.createPagedResults({
-            results: items,
-            metadata: nextMetadata
-        })
-    }
-
-    async getCloudflareBypassRequestAsync(): Promise<Request> {
-        return App.createRequest({
-            url: `${BASE}${PATH}/`,
-            method: 'GET',
-            headers: { referer: `${BASE}/`, origin: BASE }
-        })
-    }
-
-    async getCloudflareBypassRequest(): Promise<Request> {
-        return this.getCloudflareBypassRequestAsync()
-    }
-
-    checkResponseError(response: Response): void {
-        if (response.status === 404) {
-            throw new Error(`Page not found: ${response.request.url}`)
-        }
-    }
-}
+        

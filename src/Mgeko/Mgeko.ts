@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.0.6',
+    version: '1.0.8',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -166,18 +166,16 @@ export class Mgeko {
         }
         const months: Record<string, number> = {
             jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
-            jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10,
-            dec: 11
+            jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11
         }
         const m = input.match(
-            /([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})(?:,?\s+(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?))?/i
+            /([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})(?:,?\s+(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?))?/i
         )
         if (!m) {
             return 0
         }
-        const monthKey = (m[1] ?? '').toLowerCase().slice(0, 4)
         const month =
-            months[monthKey] ?? months[monthKey.slice(0, 3)] ?? -1
+            months[(m[1] ?? '').toLowerCase().slice(0, 3)] ?? -1
         const day = Number(m[2])
         const year = Number(m[3])
         if (month < 0 || Number.isNaN(day) || Number.isNaN(year)) {
@@ -226,7 +224,6 @@ export class Mgeko {
                 .replace(/<\/a>$/i, '')
             const text = this.stripTags(inner)
 
-            // Only update cards carry an "Added ..." timestamp.
             const addedMatch = text.match(/Added\s+([\d\s,]+?)(?:\s|$)/i)
             if (!addedMatch) {
                 continue
@@ -383,6 +380,7 @@ export class Mgeko {
     async getChapters(mangaId: string): Promise<Chapter[]> {
         // Full chapter list lives at /manga/<slug>/all-chapters/
         let html = ''
+        let usedAllChaptersPage = false
         try {
             const allResponse = await this.requestManager.schedule(
                 App.createRequest({
@@ -391,11 +389,13 @@ export class Mgeko {
                 }),
                 1
             )
+            const allHtml = allResponse.data as string
             if (
                 allResponse.status === 200 &&
-                (allResponse.data as string).includes('chapter-')
+                allHtml.includes('chapter-')
             ) {
-                html = allResponse.data as string
+                html = allHtml
+                usedAllChaptersPage = true
             }
         } catch {
             // fall through to main page below
@@ -431,7 +431,6 @@ export class Mgeko {
                 continue
             }
 
-            // Capture ONLY the number (digits, optional .5 style)
             const num =
                 href.match(/chapter-([0-9]+(?:\.[0-9]+)?)/i)?.[1] ?? ''
             if (!num) {
@@ -444,15 +443,26 @@ export class Mgeko {
             }
             seenIds.add(id)
 
-            // Real release date from the datetime attribute
             let time = 0
-            const datetimeAttr = block.match(/datetime="([^"]+)"/i)?.[1]
-            if (datetimeAttr) {
-                time = this.parseMgekoDate(
-                    this.decodeEntities(datetimeAttr)
-                )
+
+            if (usedAllChaptersPage) {
+                // Absolute dates from the all-chapters page:
+                // <time datetime="Dec. 3, 2026, 4:15 a.m.">
+                const datetimeAttr = block.match(
+                    /datetime="([^"]+)"/i
+                )?.[1]
+                if (datetimeAttr) {
+                    time = this.parseMgekoDate(
+                        this.decodeEntities(datetimeAttr)
+                    )
+                }
             }
+
             if (time === 0) {
+                // THE FIX: also parse relative dates ("13 hours, 28
+                // minutes") that the main manga page shows next to
+                // each chapter - this covers the fallback path AND
+                // any entries whose datetime failed to parse.
                 const timeText = this.stripTags(
                     block.match(
                         /<time\b[^>]*>([\s\S]*?)<\/time>/i
@@ -462,13 +472,24 @@ export class Mgeko {
                 if (secondsAgo > 0) {
                     time = Math.floor(Date.now() / 1000) - secondsAgo
                 }
+                // Also try the full link text:
+                // "45-eng-li 13 hours, 28 minutes"
+                if (time === 0) {
+                    const labelText = this.stripTags(
+                        block.replace(/^<a\b[^>]*>/i, '')
+                    )
+                    const labelSeconds =
+                        this.relativeTimeToSeconds(labelText)
+                    if (labelSeconds > 0) {
+                        time = Math.floor(Date.now() / 1000) - labelSeconds
+                    }
+                }
             }
 
             chapters.push({
                 id,
                 langCode: 'en',
                 chapNum: Number(num) || 0,
-                // Empty name -> the app shows just "Ch. N"
                 name: '',
                 time,
                 sortingIndex,
@@ -635,12 +656,6 @@ export class Mgeko {
         sectionCallback(section)
     }
 
-    /**
-     * THE FIX: the site's `results` parameter IS the page number.
-     * Verified by direct fetch: ?results=2&filter=All returns
-     * "2 / 7" with different manga than page 1. Page N =
-     * ?results=N&filter=All. (Old wrong formula: (page-1)*24.)
-     */
     async getViewMoreItems(
         homepageSectionId: string,
         metadata?: PageMetadata
@@ -664,8 +679,6 @@ export class Mgeko {
         this.checkResponseError(response)
         const items = this.parseUpdateCards(response.data as string)
 
-        // The site says "N / 7" - stop after page 7 of results.
-        // (A generous +  buffer in case they add more pages later.)
         const nextMetadata: PageMetadata | undefined =
             items.length > 0 && page < 10 ? { page: page + 1 } : undefined
 

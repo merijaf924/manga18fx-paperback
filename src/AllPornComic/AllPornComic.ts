@@ -43,8 +43,6 @@ export class AllPornComic {
     requestManager: RequestManager = getSourceRequestManager(BASE)
     stateManager = App.createSourceStateManager()
 
-    // ---------- tiny HTML helpers (no cheerio) ----------
-
     decodeEntities(input: string): string {
         return input
             .replace(/&#x([0-9a-f]+);/gi, (_m, h: string) =>
@@ -123,8 +121,6 @@ export class AllPornComic {
         return this.absoluteImage(src)
     }
 
-    // ---------- card parsing ----------
-
     parseCards(html: string): PartialSourceManga[] {
         const covers: Record<string, string> = {}
         const titles: Record<string, string> = {}
@@ -193,8 +189,6 @@ export class AllPornComic {
         }
         return results
     }
-
-    // ---------- source methods ----------
 
     async getMangaShareUrl(mangaId: string): Promise<string> {
         return `${BASE}${PATH}/${mangaId}/`
@@ -290,4 +284,320 @@ export class AllPornComic {
     async getChapters(mangaId: string): Promise<Chapter[]> {
         const response = await this.requestManager.schedule(
             App.createRequest({
-        
+                url: `${BASE}${PATH}/${mangaId}/`,
+                method: 'GET'
+            }),
+            1
+        )
+        this.checkResponseError(response)
+        const html = response.data as string
+
+        const chapters: Chapter[] = []
+        let sortingIndex = 0
+        const seenIds = new Set<string>()
+
+        const anchors =
+            html.match(
+                /<a\b[^>]*href="[^"]*\/porncomic\/[^"]+\/[^"]+"[^>]*>[\s\S]*?<\/a>/gi
+            ) ?? []
+
+        for (const block of anchors) {
+            const openEnd = block.indexOf('>')
+            const openTag =
+                openEnd >= 0 ? block.slice(0, openEnd + 1) : block
+            const href = this.getAttr(openTag, 'href')
+            let name = this.stripTags(
+                block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
+            )
+            if (!href || !name) {
+                continue
+            }
+
+            const nameLower = name.toLowerCase().replace(/[^a-z ]/g, '')
+            if (
+                nameLower.startsWith('start reading') ||
+                nameLower.startsWith('latest chapter') ||
+                nameLower.startsWith('read first') ||
+                nameLower.startsWith('read last') ||
+                nameLower.startsWith('first chapter') ||
+                nameLower.startsWith('last chapter')
+            ) {
+                continue
+            }
+
+            const clean = href.split('?')[0].replace(/\/$/, '')
+            const parts = clean
+                .replace(/^https?:\/\/[^/]+/, '')
+                .split('/')
+                .filter((x) => x.length > 0)
+            if (parts.length !== 3) {
+                continue
+            }
+            if (
+                parts[0] !== 'porncomic' ||
+                (parts[1] ?? '') !== mangaId
+            ) {
+                continue
+            }
+            const id = `/${parts[0]}/${parts[1]}/${parts[2]}`
+            if (seenIds.has(id)) {
+                continue
+            }
+            seenIds.add(id)
+
+            name = name.replace(/^\d+\s*pages?\s+/i, '').trim()
+
+            let num = ''
+            const nameNum = name.match(
+                /(?:^|\s)(?:ch\.?|chapter)?\s*([0-9]+(?:\.[0-9]+)?)/i
+            )
+            const hrefNum = (parts[2] ?? '').match(
+                /chapter-([0-9]+(?:\.[0-9]+)?)/i
+            )
+            if (nameNum?.[1]) {
+                num = nameNum[1]
+            } else if (hrefNum?.[1]) {
+                num = hrefNum[1]
+            }
+            if (name.toLowerCase().includes('pages')) {
+                const pageMatch = name.match(
+                    /([0-9]+(?:\.[0-9]+)?)\s*pages/i
+                )
+                if (pageMatch?.[1] && num === pageMatch[1]) {
+                    num = hrefNum?.[1] ?? ''
+                }
+            }
+
+            chapters.push({
+                id,
+                langCode: 'en',
+                chapNum: num ? Number(num) || 0 : 0,
+                name: '',
+                time: 0,
+                sortingIndex,
+                volume: 0,
+                group: ''
+            })
+            sortingIndex--
+        }
+
+        if (chapters.length === 0) {
+            chapters.push({
+                id: `${PATH}/${mangaId}`,
+                langCode: 'en',
+                chapNum: 1,
+                name: 'Complete',
+                time: 0,
+                sortingIndex: 0,
+                volume: 0,
+                group: ''
+            })
+        }
+        return chapters
+            .map((chapter) => {
+                chapter.sortingIndex += chapters.length
+                return App.createChapter(chapter)
+            })
+            .reverse()
+    }
+
+    async getChapterDetails(
+        mangaId: string,
+        chapterId: string
+    ): Promise<ChapterDetails> {
+        const url = chapterId.startsWith('http')
+            ? chapterId
+            : `${BASE}${chapterId}/`
+        const response = await this.requestManager.schedule(
+            App.createRequest({ url, method: 'GET' }),
+            1
+        )
+        this.checkResponseError(response)
+        const html = response.data as string
+
+        const pages: string[] = []
+        const seen = new Set<string>()
+
+        for (const imgTag of html.match(
+            /<img\b[^>]*class="[^"]*wp-manga-chapter-img[^"]*"[^>]*>/gi
+        ) ?? []) {
+            const src = this.imageSrcFromTag(imgTag)
+            if (src && src.includes('/WP-manga/data/') && !seen.has(src)) {
+                seen.add(src)
+                pages.push(src)
+            }
+        }
+
+        if (pages.length === 0) {
+            const urls =
+                html.match(
+                    /https?:\/\/[^"'\s)]+\/wp-content\/uploads\/WP-manga\/data\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
+                ) ?? []
+            for (const pageUrl of urls) {
+                const base = this.decodeEntities(pageUrl).replace(
+                    /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
+                    ''
+                )
+                if (seen.has(base)) {
+                    continue
+                }
+                seen.add(base)
+                pages.push(encodeURI(base))
+            }
+        }
+
+        if (pages.length === 0) {
+            const urls =
+                html.match(
+                    /https?:\/\/[^"'\s)]+\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
+                ) ?? []
+            for (const pageUrl of urls) {
+                if (
+                    pageUrl.includes('mdr-chapter-thumbs') ||
+                    pageUrl.includes('manga_covers') ||
+                    pageUrl.includes('default-placeholder')
+                ) {
+                    continue
+                }
+                const base = this.decodeEntities(pageUrl).replace(
+                    /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
+                    ''
+                )
+                if (seen.has(base)) {
+                    continue
+                }
+                seen.add(base)
+                pages.push(encodeURI(base))
+            }
+        }
+
+        if (pages.length === 0) {
+            throw new Error(
+                `Could not parse any pages for chapter: ${chapterId}`
+            )
+        }
+        return App.createChapterDetails({ id: chapterId, mangaId, pages })
+    }
+
+    async getSearchTags(): Promise<TagSection[]> {
+        const response = await this.requestManager.schedule(
+            App.createRequest({
+                url: `${BASE}${PATH}/`,
+                method: 'GET'
+            }),
+            1
+        )
+        this.checkResponseError(response)
+        const html = response.data as string
+
+        const tags: Tag[] = []
+        const seen = new Set<string>()
+        for (const block of html.match(
+            /<a\b[^>]*href="[^"]*(?:-genre|\/genre\/)[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        ) ?? []) {
+            const label = this.stripTags(
+                block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
+            )
+            const lower = label.toLowerCase()
+            if (
+                label &&
+                label.length > 1 &&
+                label.length < 25 &&
+                !seen.has(lower) &&
+                lower !== 'all genres' &&
+                lower !== 'genres'
+            ) {
+                seen.add(lower)
+                tags.push(App.createTag({ id: lower, label }))
+            }
+        }
+        return [App.createTagSection({ id: '0', label: 'genres', tags })]
+    }
+
+    async getSearchResults(query: SearchRequest): Promise<PagedResults> {
+        const search = encodeURIComponent(query?.title ?? '')
+        const response = await this.requestManager.schedule(
+            App.createRequest({
+                url: `${BASE}${PATH}/?s=${search}`,
+                method: 'GET'
+            }),
+            1
+        )
+        this.checkResponseError(response)
+        const items = this.parseCards(response.data as string)
+        return App.createPagedResults({ results: items })
+    }
+
+    async getHomePageSections(
+        sectionCallback: (section: HomeSection) => void
+    ): Promise<void> {
+        const section = App.createHomeSection({
+            id: 'latest_updates',
+            title: 'Latest Comics',
+            containsMoreItems: true,
+            type: 'singleRowNormal'
+        })
+        sectionCallback(section)
+
+        const response = await this.requestManager.schedule(
+            App.createRequest({
+                url: `${BASE}${PATH}/`,
+                method: 'GET'
+            }),
+            1
+        )
+        this.checkResponseError(response)
+        section.items = this.parseCards(response.data as string)
+        sectionCallback(section)
+    }
+
+    async getViewMoreItems(
+        homepageSectionId: string,
+        metadata?: PageMetadata
+    ): Promise<PagedResults> {
+        if (homepageSectionId !== 'latest_updates') {
+            throw new Error(
+                `Invalid homepageSectionId: ${homepageSectionId}`
+            )
+        }
+
+        const page: number = metadata?.page ?? 1
+        const url =
+            page === 1
+                ? `${BASE}${PATH}/`
+                : `${BASE}${PATH}/page/${page}/`
+
+        const response = await this.requestManager.schedule(
+            App.createRequest({ url, method: 'GET' }),
+            1
+        )
+        this.checkResponseError(response)
+        const items = this.parseCards(response.data as string)
+
+        const nextMetadata: PageMetadata | undefined =
+            items.length > 0 ? { page: page + 1 } : undefined
+
+        return App.createPagedResults({
+            results: items,
+            metadata: nextMetadata
+        })
+    }
+
+    async getCloudflareBypassRequestAsync(): Promise<Request> {
+        return App.createRequest({
+            url: `${BASE}${PATH}/`,
+            method: 'GET',
+            headers: { referer: `${BASE}/`, origin: BASE }
+        })
+    }
+
+    async getCloudflareBypassRequest(): Promise<Request> {
+        return this.getCloudflareBypassRequestAsync()
+    }
+
+    checkResponseError(response: Response): void {
+        if (response.status === 404) {
+            throw new Error(`Page not found: ${response.request.url}`)
+        }
+    }
+}

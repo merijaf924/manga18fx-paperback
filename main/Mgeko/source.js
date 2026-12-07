@@ -763,7 +763,7 @@ var _Sources = (() => {
   // src/Mgeko/Mgeko.ts
   var BASE = "https://www.mgeko.cc";
   var MgekoInfo = {
-    version: "1.0.6",
+    version: "1.0.8",
     name: "Mgeko",
     description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
@@ -885,19 +885,17 @@ var _Sources = (() => {
         jul: 6,
         aug: 7,
         sep: 8,
-        sept: 8,
         oct: 9,
         nov: 10,
         dec: 11
       };
       const m = input.match(
-        /([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})(?:,?\s+(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?))?/i
+        /([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})(?:,?\s+(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?))?/i
       );
       if (!m) {
         return 0;
       }
-      const monthKey = (m[1] ?? "").toLowerCase().slice(0, 4);
-      const month = months[monthKey] ?? months[monthKey.slice(0, 3)] ?? -1;
+      const month = months[(m[1] ?? "").toLowerCase().slice(0, 3)] ?? -1;
       const day = Number(m[2]);
       const year = Number(m[3]);
       if (month < 0 || Number.isNaN(day) || Number.isNaN(year)) {
@@ -1059,6 +1057,7 @@ var _Sources = (() => {
     }
     async getChapters(mangaId) {
       let html = "";
+      let usedAllChaptersPage = false;
       try {
         const allResponse = await this.requestManager.schedule(
           App.createRequest({
@@ -1067,8 +1066,10 @@ var _Sources = (() => {
           }),
           1
         );
-        if (allResponse.status === 200 && allResponse.data.includes("chapter-")) {
-          html = allResponse.data;
+        const allHtml = allResponse.data;
+        if (allResponse.status === 200 && allHtml.includes("chapter-")) {
+          html = allHtml;
+          usedAllChaptersPage = true;
         }
       } catch {
       }
@@ -1106,11 +1107,15 @@ var _Sources = (() => {
         }
         seenIds.add(id);
         let time = 0;
-        const datetimeAttr = block.match(/datetime="([^"]+)"/i)?.[1];
-        if (datetimeAttr) {
-          time = this.parseMgekoDate(
-            this.decodeEntities(datetimeAttr)
-          );
+        if (usedAllChaptersPage) {
+          const datetimeAttr = block.match(
+            /datetime="([^"]+)"/i
+          )?.[1];
+          if (datetimeAttr) {
+            time = this.parseMgekoDate(
+              this.decodeEntities(datetimeAttr)
+            );
+          }
         }
         if (time === 0) {
           const timeText = this.stripTags(
@@ -1122,12 +1127,20 @@ var _Sources = (() => {
           if (secondsAgo > 0) {
             time = Math.floor(Date.now() / 1e3) - secondsAgo;
           }
+          if (time === 0) {
+            const labelText = this.stripTags(
+              block.replace(/^<a\b[^>]*>/i, "")
+            );
+            const labelSeconds = this.relativeTimeToSeconds(labelText);
+            if (labelSeconds > 0) {
+              time = Math.floor(Date.now() / 1e3) - labelSeconds;
+            }
+          }
         }
         chapters.push({
           id,
           langCode: "en",
           chapNum: Number(num) || 0,
-          // Empty name -> the app shows just "Ch. N"
           name: "",
           time,
           sortingIndex,
@@ -1261,12 +1274,6 @@ var _Sources = (() => {
       section.items = this.parseUpdateCards(response.data);
       sectionCallback(section);
     }
-    /**
-     * THE FIX: the site's `results` parameter IS the page number.
-     * Verified by direct fetch: ?results=2&filter=All returns
-     * "2 / 7" with different manga than page 1. Page N =
-     * ?results=N&filter=All. (Old wrong formula: (page-1)*24.)
-     */
     async getViewMoreItems(homepageSectionId, metadata) {
       if (homepageSectionId !== "latest_updates") {
         throw new Error(

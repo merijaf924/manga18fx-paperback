@@ -764,7 +764,7 @@ var _Sources = (() => {
   var BASE = "https://allporncomic.com";
   var PATH = "/porncomic";
   var AllPornComicInfo = {
-    version: "1.0.1",
+    version: "1.0.5",
     name: "AllPornComic",
     description: "Extension that pulls comics from allporncomic.com.",
     author: "YourName",
@@ -780,7 +780,6 @@ var _Sources = (() => {
       this.requestManager = getSourceRequestManager(BASE);
       this.stateManager = App.createSourceStateManager();
     }
-    // ---------- tiny HTML helpers (no cheerio) ----------
     decodeEntities(input) {
       return input.replace(
         /&#x([0-9a-f]+);/gi,
@@ -832,14 +831,6 @@ var _Sources = (() => {
       }
       return this.absoluteImage(src);
     }
-    // ---------- card parsing ----------
-    /**
-     * Madara cards are TWO separate <a> tags per comic:
-     *   1. cover:  <a href=".../porncomic/<slug>/"><img ...></a>
-     *   2. title:  <a href=".../porncomic/<slug>/">Title</a>
-     *              (often wrapping a heading)
-     * Collect covers and titles per slug independently, then merge.
-     */
     parseCards(html) {
       const covers = {};
       const titles = {};
@@ -895,7 +886,6 @@ var _Sources = (() => {
       }
       return results;
     }
-    // ---------- source methods ----------
     async getMangaShareUrl(mangaId) {
       return `${BASE}${PATH}/${mangaId}/`;
     }
@@ -987,10 +977,14 @@ var _Sources = (() => {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
         const href = this.getAttr(openTag, "href");
-        const name = this.stripTags(
+        let name = this.stripTags(
           block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
         );
         if (!href || !name) {
+          continue;
+        }
+        const nameLower = name.toLowerCase().replace(/[^a-z ]/g, "");
+        if (nameLower.startsWith("start reading") || nameLower.startsWith("latest chapter") || nameLower.startsWith("read first") || nameLower.startsWith("read last") || nameLower.startsWith("first chapter") || nameLower.startsWith("last chapter")) {
           continue;
         }
         const clean = href.split("?")[0].replace(/\/$/, "");
@@ -1006,29 +1000,32 @@ var _Sources = (() => {
           continue;
         }
         seenIds.add(id);
+        name = name.replace(/^\d+\s*pages?\s+/i, "").trim();
         let num = "";
-        const numMatch = name.match(
-          /^Ch\.?\s*([0-9]+(?:\.[0-9]+)?)/i
+        const nameNum = name.match(
+          /(?:^|\s)(?:ch\.?|chapter)?\s*([0-9]+(?:\.[0-9]+)?)/i
         );
-        if (numMatch?.[1]) {
-          num = numMatch[1];
-        } else {
-          const leading = name.match(
-            /^([0-9]+(?:\.[0-9]+)?)\s*[.\-]/
+        const hrefNum = (parts[2] ?? "").match(
+          /chapter-([0-9]+(?:\.[0-9]+)?)/i
+        );
+        if (nameNum?.[1]) {
+          num = nameNum[1];
+        } else if (hrefNum?.[1]) {
+          num = hrefNum[1];
+        }
+        if (name.toLowerCase().includes("pages")) {
+          const pageMatch = name.match(
+            /([0-9]+(?:\.[0-9]+)?)\s*pages/i
           );
-          if (leading?.[1]) {
-            num = leading[1];
-          } else {
-            num = (parts[2] ?? "").match(
-              /chapter-([0-9]+(?:\.[0-9]+)?)/i
-            )?.[1] ?? "";
+          if (pageMatch?.[1] && num === pageMatch[1]) {
+            num = hrefNum?.[1] ?? "";
           }
         }
         chapters.push({
           id,
           langCode: "en",
           chapNum: num ? Number(num) || 0 : 0,
-          name,
+          name: "",
           time: 0,
           sortingIndex,
           volume: 0,
@@ -1060,28 +1057,52 @@ var _Sources = (() => {
         1
       );
       this.checkResponseError(response);
-      let html = response.data;
-      const relIdx = html.search(
-        /class="[^"]*(?:related|recommend)[^"]*"/i
-      );
-      if (relIdx > 0) {
-        html = html.slice(0, relIdx);
-      }
+      const html = response.data;
       const pages = [];
       const seen = /* @__PURE__ */ new Set();
-      const urls = html.match(
-        /https?:\/\/[^"'\s)]+\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
-      ) ?? [];
-      for (const pageUrl of urls) {
-        const base = this.decodeEntities(pageUrl).replace(
-          /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
-          ""
-        );
-        if (seen.has(base)) {
-          continue;
+      for (const imgTag of html.match(
+        /<img\b[^>]*class="[^"]*wp-manga-chapter-img[^"]*"[^>]*>/gi
+      ) ?? []) {
+        const src = this.imageSrcFromTag(imgTag);
+        if (src && src.includes("/WP-manga/data/") && !seen.has(src)) {
+          seen.add(src);
+          pages.push(src);
         }
-        seen.add(base);
-        pages.push(encodeURI(base));
+      }
+      if (pages.length === 0) {
+        const urls = html.match(
+          /https?:\/\/[^"'\s)]+\/wp-content\/uploads\/WP-manga\/data\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
+        ) ?? [];
+        for (const pageUrl of urls) {
+          const base = this.decodeEntities(pageUrl).replace(
+            /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
+            ""
+          );
+          if (seen.has(base)) {
+            continue;
+          }
+          seen.add(base);
+          pages.push(encodeURI(base));
+        }
+      }
+      if (pages.length === 0) {
+        const urls = html.match(
+          /https?:\/\/[^"'\s)]+\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
+        ) ?? [];
+        for (const pageUrl of urls) {
+          if (pageUrl.includes("mdr-chapter-thumbs") || pageUrl.includes("manga_covers") || pageUrl.includes("default-placeholder")) {
+            continue;
+          }
+          const base = this.decodeEntities(pageUrl).replace(
+            /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
+            ""
+          );
+          if (seen.has(base)) {
+            continue;
+          }
+          seen.add(base);
+          pages.push(encodeURI(base));
+        }
       }
       if (pages.length === 0) {
         throw new Error(

@@ -26,7 +26,7 @@ interface PageMetadata {
 }
 
 export const AllPornComicInfo: SourceInfo = {
-    version: '1.0.7',
+    version: '1.0.8',
     name: 'AllPornComic',
     description: 'Extension that pulls comics from allporncomic.com.',
     author: 'YourName',
@@ -87,16 +87,15 @@ export class AllPornComic {
     }
 
     absoluteImage(src: string): string {
-        if (!src) {
+        if (!src || !/^https?:\/\//.test(src)) {
+            // Only absolutize real relative paths - never data: URIs
+            // or anything that isn't a path.
+            if (src && src.startsWith('/')) {
+                return encodeURI(this.decodeEntities(BASE + src))
+            }
             return ''
         }
-        let full = src
-        if (full.startsWith('//')) {
-            full = 'https:' + full
-        } else if (!full.startsWith('http')) {
-            full = BASE + full
-        }
-        return encodeURI(this.decodeEntities(full))
+        return encodeURI(this.decodeEntities(src))
     }
 
     imageSrcFromTag(imgTag: string): string {
@@ -112,6 +111,7 @@ export class AllPornComic {
             ''
         if (
             !src ||
+            src.startsWith('data:') ||
             src.includes('dflazy') ||
             src.includes('placeholder') ||
             src.includes('loading')
@@ -413,62 +413,45 @@ export class AllPornComic {
             1
         )
         this.checkResponseError(response)
-        const html = response.data as string
+        let html = response.data as string
 
+        // Cut related/recommendation blocks so their covers don't
+        // leak in as extra pages. (Same as the working 1.0.3.)
+        const relIdx = html.search(
+            /class="[^"]*(?:related|recommend)[^"]*"/i
+        )
+        if (relIdx > 0) {
+            html = html.slice(0, relIdx)
+        }
+
+        // REVERTED to the working 1.0.3 approach: grab only real
+        // absolute https URLs under wp-content/uploads. Lazy
+        // placeholders (data: URIs, relative stubs) can never match
+        // this regex, so no malformed URLs can reach the reader.
         const pages: string[] = []
         const seen = new Set<string>()
-
-        for (const imgTag of html.match(
-            /<img\b[^>]*class="[^"]*wp-manga-chapter-img[^"]*"[^>]*>/gi
-        ) ?? []) {
-            const src = this.imageSrcFromTag(imgTag)
-            if (src && src.includes('/WP-manga/data/') && !seen.has(src)) {
-                seen.add(src)
-                pages.push(src)
+        const urls =
+            html.match(
+                /https?:\/\/[^"'\s)]+\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
+            ) ?? []
+        for (const pageUrl of urls) {
+            // Exclude chapter thumbnails, covers, placeholders
+            if (
+                pageUrl.includes('mdr-chapter-thumbs') ||
+                pageUrl.includes('manga_covers') ||
+                pageUrl.includes('default-placeholder')
+            ) {
+                continue
             }
-        }
-
-        if (pages.length === 0) {
-            const urls =
-                html.match(
-                    /https?:\/\/[^"'\s)]+\/wp-content\/uploads\/WP-manga\/data\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
-                ) ?? []
-            for (const pageUrl of urls) {
-                const base = this.decodeEntities(pageUrl).replace(
-                    /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
-                    ''
-                )
-                if (seen.has(base)) {
-                    continue
-                }
-                seen.add(base)
-                pages.push(encodeURI(base))
+            const base = this.decodeEntities(pageUrl).replace(
+                /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
+                ''
+            )
+            if (seen.has(base)) {
+                continue
             }
-        }
-
-        if (pages.length === 0) {
-            const urls =
-                html.match(
-                    /https?:\/\/[^"'\s)]+\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
-                ) ?? []
-            for (const pageUrl of urls) {
-                if (
-                    pageUrl.includes('mdr-chapter-thumbs') ||
-                    pageUrl.includes('manga_covers') ||
-                    pageUrl.includes('default-placeholder')
-                ) {
-                    continue
-                }
-                const base = this.decodeEntities(pageUrl).replace(
-                    /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
-                    ''
-                )
-                if (seen.has(base)) {
-                    continue
-                }
-                seen.add(base)
-                pages.push(encodeURI(base))
-            }
+            seen.add(base)
+            pages.push(encodeURI(base))
         }
 
         if (pages.length === 0) {

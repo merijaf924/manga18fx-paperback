@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.0.9',
+    version: '1.1.0',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -85,7 +85,7 @@ export class Mgeko {
     }
 
     absoluteImage(src: string): string {
-        if (!src) {
+        if (!src || src.startsWith('data:')) {
             return ''
         }
         let full = src
@@ -110,6 +110,7 @@ export class Mgeko {
             ''
         if (
             !src ||
+            src.startsWith('data:') ||
             src.includes('placeholder') ||
             src.includes('loading') ||
             src.includes('.svg')
@@ -121,7 +122,15 @@ export class Mgeko {
 
     // ---------- time parsing ----------
 
+    /**
+     * "55 minutes" / "1 week" / "2 weeks, 6 days" / "6 months, 3
+     * weeks" / "1 year, 2 months" -> seconds ago. Handles every
+     * format your paste shows, plus hours/days/years.
+     */
     relativeTimeToSeconds(text: string): number {
+        if (!text) {
+            return 0
+        }
         let seconds = 0
         const hour = 3600
         const re = /(\d+)\s*(second|minute|hour|day|week|month|year)s?/gi
@@ -159,8 +168,7 @@ export class Mgeko {
     }
 
     /**
-     * Parse mgeko's absolute datetimes like
-     * "Dec. 3, 2026, 4:15 a.m." into a unix timestamp (seconds).
+     * "Dec. 3, 2026, 4:15 a.m." -> unix seconds. 0 if no match.
      */
     parseMgekoDate(input: string): number {
         if (!input) {
@@ -201,60 +209,91 @@ export class Mgeko {
     }
 
     /**
-     * THE FIX: given one chapter's full <li> block, extract its
-     * release time from ANY of these sources, in order:
-     *   1. <time datetime="Dec. 3, 2026, ..."> attribute (absolute)
-     *   2. any absolute date text anywhere in the block
-     *   3. <time>13 hours, 28 minutes</time> inner text (relative)
-     *   4. any relative text anywhere in the block
-     * Never returns "now" - returns 0 only if nothing parses, and
-     * the caller shows 0 as no time rather than a ticking clock.
+     * THE NEW APPROACH: a chapter <li>/<a> block may carry its
+     * release time in ANY of these places depending on which page
+     * variant the site serves us. Try ALL of them, first non-zero
+     * wins. Sources, in order:
+     *
+     *   1. <time datetime="Dec. 3, 2026, 4:15 a.m."> attribute
+     *   2. <time>YYYY-MM-DDTHH:MM:SS+00:00</time> (ISO) attribute
+     *   3. any absolute date text in the block
+     *      ("Dec. 3, 2026" / "Nov 28, 26")
+     *   4. <time>55 minutes</time> inner text (relative)
+     *   5. "Added 55 minutes" text (relative)
+     *   6. bare relative text after the chapter label
+     *      ("18-eng-li 55 minutes")
+     *
+     * Returns 0 ONLY if nothing matches - the caller then shows
+     * no time rather than a ticking fake "now".
      */
     extractChapterTime(block: string): number {
-        // 1. datetime attribute (absolute)
-        const datetimeAttr = block.match(/datetime="([^"]+)"/i)?.[1]
-        if (datetimeAttr) {
-            const t = this.parseMgekoDate(
-                this.decodeEntities(datetimeAttr)
+        // --- 1. datetime attribute (site format: "Dec. 3, 2026..")
+        const dtAttr = block.match(/datetime="([^"]+)"/i)?.[1] ?? ''
+        if (dtAttr) {
+            const t = this.parseMgekoDate(this.decodeEntities(dtAttr))
+            if (t > 0) {
+                return t
+            }
+            // --- 2. ISO format datetime attribute
+            const iso = dtAttr.match(
+                /(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/
             )
+            if (iso) {
+                return Math.floor(
+                    Date.UTC(
+                        Number(iso[1]),
+                        Number(iso[2]) - 1,
+                        Number(iso[3]),
+                        Number(iso[4]),
+                        Number(iso[5])
+                    ) / 1000
+                )
+            }
+        }
+
+        // --- 3. any absolute date text in the block
+        const absText = block.match(
+            /([A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{2,4})/
+        )?.[1]
+        if (absText) {
+            const t = this.parseMgekoDate(this.decodeEntities(absText))
             if (t > 0) {
                 return t
             }
         }
 
-        // 2. any absolute date text in the block
-        const absMatch = block.match(
-            /([A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}(?:[^\s<]*)*)/
-        )
-        if (absMatch?.[1]) {
-            const t = this.parseMgekoDate(
-                this.decodeEntities(absMatch[1])
-            )
-            if (t > 0) {
-                return t
-            }
-        }
-
-        // 3 & 4. relative text: prefer <time> inner text, else any
-        // relative-looking text in the block.
-        let relativeText = this.stripTags(
+        // --- 4. <time> inner relative text
+        const timeInner = this.stripTags(
             block.match(/<time\b[^>]*>([\s\S]*?)<\/time>/i)?.[1] ?? ''
         )
-        let secondsAgo = this.relativeTimeToSeconds(relativeText)
-        if (secondsAgo === 0) {
-            // "45-eng-li 13 hours, 28 minutes" style labels
-            const labelText = this.stripTags(block)
-            // strip the leading chapter token so its digits can't
-            // be mistaken for a time
-            const withoutNum = labelText.replace(
-                /^[0-9.\-]+\s*[-\w]*\s*/,
-                ''
-            )
-            secondsAgo = this.relativeTimeToSeconds(withoutNum)
-        }
+        let secondsAgo = this.relativeTimeToSeconds(timeInner)
         if (secondsAgo > 0) {
             return Math.floor(Date.now() / 1000) - secondsAgo
         }
+
+        // --- 5. "Added ..." text
+        const addedText = this.stripTags(block).match(
+            /Added\s+([\d\s,]+(?:minutes?|hours?|days?|weeks?|months?|years?)*)/i
+        )?.[1]
+        if (addedText) {
+            secondsAgo = this.relativeTimeToSeconds(addedText)
+            if (secondsAgo > 0) {
+                return Math.floor(Date.now() / 1000) - secondsAgo
+            }
+        }
+
+        // --- 6. bare relative text after the chapter label
+        //     "18-eng-li 55 minutes" / "18-eng-li 2 weeks, 6 days"
+        const bare = this.stripTags(block).match(
+            /(?:^|\s)[0-9.\-]+[-\w]*\s+((?:\d+\s*(?:second|minute|hour|day|week|month|year)s?[\s,]*)+)/i
+        )?.[1]
+        if (bare) {
+            secondsAgo = this.relativeTimeToSeconds(bare)
+            if (secondsAgo > 0) {
+                return Math.floor(Date.now() / 1000) - secondsAgo
+            }
+        }
+
         return 0
     }
 
@@ -506,9 +545,8 @@ export class Mgeko {
                 langCode: 'en',
                 chapNum: Number(num) || 0,
                 name: '',
-                // THE FIX: robust 4-tier time extraction, and
-                // crucially - if nothing parses we leave 0 (no
-                // time shown) instead of "now".
+                // Try ALL time formats on the full block - one will
+                // hit no matter which page variant we received.
                 time: this.extractChapterTime(block),
                 sortingIndex,
                 volume: 0,

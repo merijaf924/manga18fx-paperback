@@ -763,7 +763,7 @@ var _Sources = (() => {
   // src/Mgeko/Mgeko.ts
   var BASE = "https://www.mgeko.cc";
   var MgekoInfo = {
-    version: "1.0.8",
+    version: "1.0.9",
     name: "Mgeko",
     description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
@@ -831,6 +831,7 @@ var _Sources = (() => {
       }
       return this.absoluteImage(src);
     }
+    // ---------- time parsing ----------
     relativeTimeToSeconds(text) {
       let seconds = 0;
       const hour = 3600;
@@ -916,6 +917,54 @@ var _Sources = (() => {
       return Math.floor(
         Date.UTC(year, month, day, hour, minute) / 1e3
       );
+    }
+    /**
+     * THE FIX: given one chapter's full <li> block, extract its
+     * release time from ANY of these sources, in order:
+     *   1. <time datetime="Dec. 3, 2026, ..."> attribute (absolute)
+     *   2. any absolute date text anywhere in the block
+     *   3. <time>13 hours, 28 minutes</time> inner text (relative)
+     *   4. any relative text anywhere in the block
+     * Never returns "now" - returns 0 only if nothing parses, and
+     * the caller shows 0 as no time rather than a ticking clock.
+     */
+    extractChapterTime(block) {
+      const datetimeAttr = block.match(/datetime="([^"]+)"/i)?.[1];
+      if (datetimeAttr) {
+        const t = this.parseMgekoDate(
+          this.decodeEntities(datetimeAttr)
+        );
+        if (t > 0) {
+          return t;
+        }
+      }
+      const absMatch = block.match(
+        /([A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}(?:[^\s<]*)*)/
+      );
+      if (absMatch?.[1]) {
+        const t = this.parseMgekoDate(
+          this.decodeEntities(absMatch[1])
+        );
+        if (t > 0) {
+          return t;
+        }
+      }
+      let relativeText = this.stripTags(
+        block.match(/<time\b[^>]*>([\s\S]*?)<\/time>/i)?.[1] ?? ""
+      );
+      let secondsAgo = this.relativeTimeToSeconds(relativeText);
+      if (secondsAgo === 0) {
+        const labelText = this.stripTags(block);
+        const withoutNum = labelText.replace(
+          /^[0-9.\-]+\s*[-\w]*\s*/,
+          ""
+        );
+        secondsAgo = this.relativeTimeToSeconds(withoutNum);
+      }
+      if (secondsAgo > 0) {
+        return Math.floor(Date.now() / 1e3) - secondsAgo;
+      }
+      return 0;
     }
     // ---------- update cards from /jumbo/manga/ ----------
     parseUpdateCards(html) {
@@ -1057,7 +1106,6 @@ var _Sources = (() => {
     }
     async getChapters(mangaId) {
       let html = "";
-      let usedAllChaptersPage = false;
       try {
         const allResponse = await this.requestManager.schedule(
           App.createRequest({
@@ -1069,7 +1117,6 @@ var _Sources = (() => {
         const allHtml = allResponse.data;
         if (allResponse.status === 200 && allHtml.includes("chapter-")) {
           html = allHtml;
-          usedAllChaptersPage = true;
         }
       } catch {
       }
@@ -1106,43 +1153,15 @@ var _Sources = (() => {
           continue;
         }
         seenIds.add(id);
-        let time = 0;
-        if (usedAllChaptersPage) {
-          const datetimeAttr = block.match(
-            /datetime="([^"]+)"/i
-          )?.[1];
-          if (datetimeAttr) {
-            time = this.parseMgekoDate(
-              this.decodeEntities(datetimeAttr)
-            );
-          }
-        }
-        if (time === 0) {
-          const timeText = this.stripTags(
-            block.match(
-              /<time\b[^>]*>([\s\S]*?)<\/time>/i
-            )?.[1] ?? ""
-          );
-          const secondsAgo = this.relativeTimeToSeconds(timeText);
-          if (secondsAgo > 0) {
-            time = Math.floor(Date.now() / 1e3) - secondsAgo;
-          }
-          if (time === 0) {
-            const labelText = this.stripTags(
-              block.replace(/^<a\b[^>]*>/i, "")
-            );
-            const labelSeconds = this.relativeTimeToSeconds(labelText);
-            if (labelSeconds > 0) {
-              time = Math.floor(Date.now() / 1e3) - labelSeconds;
-            }
-          }
-        }
         chapters.push({
           id,
           langCode: "en",
           chapNum: Number(num) || 0,
           name: "",
-          time,
+          // THE FIX: robust 4-tier time extraction, and
+          // crucially - if nothing parses we leave 0 (no
+          // time shown) instead of "now".
+          time: this.extractChapterTime(block),
           sortingIndex,
           volume: 0,
           group: ""

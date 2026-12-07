@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.1.0',
+    version: '1.1.1',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -57,7 +57,9 @@ export class Mgeko {
             .replace(/&lt;/g, '<')
             .replace(/&gt;/g, '>')
             .replace(/&amp;/g, '&')
-            .replace(/&nbsp;/g, ' ')
+            .replace(/&nbsp;/gi, ' ')
+            // Also normalize raw non-breaking spaces to normal ones
+            .replace(/\u00a0/g, ' ')
             .trim()
     }
 
@@ -122,11 +124,6 @@ export class Mgeko {
 
     // ---------- time parsing ----------
 
-    /**
-     * "55 minutes" / "1 week" / "2 weeks, 6 days" / "6 months, 3
-     * weeks" / "1 year, 2 months" -> seconds ago. Handles every
-     * format your paste shows, plus hours/days/years.
-     */
     relativeTimeToSeconds(text: string): number {
         if (!text) {
             return 0
@@ -168,78 +165,48 @@ export class Mgeko {
     }
 
     /**
-     * "Dec. 3, 2026, 4:15 a.m." -> unix seconds. 0 if no match.
+     * THE NEW APPROACH: return a short human-readable AGE string
+     * ("55 min", "2 wk", "1 yr 2 mo") for the chapter's NAME,
+     * instead of a unix timestamp for the time field. The time
+     * display on this app build ignores/computes time weirdly, so
+     * we sidestep it entirely: the age is baked into the name.
      */
-    parseMgekoDate(input: string): number {
-        if (!input) {
-            return 0
-        }
-        const months: Record<string, number> = {
-            jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
-            jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11
-        }
-        const m = input.match(
-            /([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})(?:,?\s+(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?))?/i
+    extractChapterAge(block: string): string {
+        // 1. <time> inner relative text: "1 hour, 3 minutes"
+        const timeInner = this.stripTags(
+            block.match(/<time\b[^>]*>([\s\S]*?)<\/time>/i)?.[1] ?? ''
         )
-        if (!m) {
-            return 0
+        if (timeInner) {
+            return this.shortenAge(timeInner)
         }
-        const month =
-            months[(m[1] ?? '').toLowerCase().slice(0, 3)] ?? -1
-        const day = Number(m[2])
-        const year = Number(m[3])
-        if (month < 0 || Number.isNaN(day) || Number.isNaN(year)) {
-            return 0
-        }
-        let hour = m[4] !== undefined ? Number(m[4]) : 0
-        const minute = m[5] !== undefined ? Number(m[5]) : 0
-        const ampm = (m[6] ?? 'am').toLowerCase()
-        if (ampm.startsWith('p') && hour < 12) {
-            hour += 12
-        }
-        if (ampm.startsWith('a') && hour === 12) {
-            hour = 0
-        }
-        if (Number.isNaN(hour) || Number.isNaN(minute)) {
-            return 0
-        }
-        return Math.floor(
-            Date.UTC(year, month, day, hour, minute) / 1000
-        )
-    }
 
-    /**
-     * THE NEW APPROACH: a chapter <li>/<a> block may carry its
-     * release time in ANY of these places depending on which page
-     * variant the site serves us. Try ALL of them, first non-zero
-     * wins. Sources, in order:
-     *
-     *   1. <time datetime="Dec. 3, 2026, 4:15 a.m."> attribute
-     *   2. <time>YYYY-MM-DDTHH:MM:SS+00:00</time> (ISO) attribute
-     *   3. any absolute date text in the block
-     *      ("Dec. 3, 2026" / "Nov 28, 26")
-     *   4. <time>55 minutes</time> inner text (relative)
-     *   5. "Added 55 minutes" text (relative)
-     *   6. bare relative text after the chapter label
-     *      ("18-eng-li 55 minutes")
-     *
-     * Returns 0 ONLY if nothing matches - the caller then shows
-     * no time rather than a ticking fake "now".
-     */
-    extractChapterTime(block: string): number {
-        // --- 1. datetime attribute (site format: "Dec. 3, 2026..")
-        const dtAttr = block.match(/datetime="([^"]+)"/i)?.[1] ?? ''
+        // 2. "Added ..." text
+        const added = this.stripTags(block).match(
+            /Added\s+((?:\d+\s*[a-z]+[\s,]*)+)/i
+        )?.[1]
+        if (added) {
+            return this.shortenAge(added)
+        }
+
+        // 3. Bare relative text after the label:
+        //    "18-eng-li 55 minutes"
+        const bare = this.stripTags(block).match(
+            /(?:^|\s)[0-9.\-]+[-\w]*\s+((?:\d+\s*(?:second|minute|hour|day|week|month|year)s?[\s,]*)+)/i
+        )?.[1]
+        if (bare) {
+            return this.shortenAge(bare)
+        }
+
+        // 4. Absolute datetime attribute -> age from now
+        const dtAttr = this.decodeEntities(
+            block.match(/datetime="([^"]+)"/i)?.[1] ?? ''
+        )
         if (dtAttr) {
-            const t = this.parseMgekoDate(this.decodeEntities(dtAttr))
-            if (t > 0) {
-                return t
-            }
-            // --- 2. ISO format datetime attribute
             const iso = dtAttr.match(
                 /(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/
             )
             if (iso) {
-                return Math.floor(
+                const then = Math.floor(
                     Date.UTC(
                         Number(iso[1]),
                         Number(iso[2]) - 1,
@@ -248,53 +215,98 @@ export class Mgeko {
                         Number(iso[5])
                     ) / 1000
                 )
+                const diff = Math.floor(Date.now() / 1000) - then
+                if (diff > 0) {
+                    return this.secondsToShortAge(diff)
+                }
+            }
+            const months: Record<string, number> = {
+                jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+                jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11
+            }
+            const m = dtAttr.match(
+                /([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})(?:,?\s+(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?))?/i
+            )
+            if (m) {
+                const month =
+                    months[(m[1] ?? '').toLowerCase().slice(0, 3)] ?? -1
+                let hour = m[4] !== undefined ? Number(m[4]) : 0
+                const minute = m[5] !== undefined ? Number(m[5]) : 0
+                const ampm = (m[6] ?? 'am').toLowerCase()
+                if (ampm.startsWith('p') && hour < 12) {
+                    hour += 12
+                }
+                if (ampm.startsWith('a') && hour === 12) {
+                    hour = 0
+                }
+                if (month >= 0) {
+                    const then = Math.floor(
+                        Date.UTC(
+                            Number(m[3]),
+                            month,
+                            Number(m[2]),
+                            hour,
+                            minute
+                        ) / 1000
+                    )
+                    const diff = Math.floor(Date.now() / 1000) - then
+                    if (diff > 0) {
+                        return this.secondsToShortAge(diff)
+                    }
+                }
             }
         }
+        return ''
+    }
 
-        // --- 3. any absolute date text in the block
-        const absText = block.match(
-            /([A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{2,4})/
-        )?.[1]
-        if (absText) {
-            const t = this.parseMgekoDate(this.decodeEntities(absText))
-            if (t > 0) {
-                return t
-            }
+    /** "55 minutes" -> "55 min ago"; "2 weeks, 6 days" -> "2 wk 6 d ago" */
+    shortenAge(text: string): string {
+        const s = this.relativeTimeToSeconds(text)
+        if (s <= 0) {
+            return ''
         }
+        return this.secondsToShortAge(s)
+    }
 
-        // --- 4. <time> inner relative text
-        const timeInner = this.stripTags(
-            block.match(/<time\b[^>]*>([\s\S]*?)<\/time>/i)?.[1] ?? ''
-        )
-        let secondsAgo = this.relativeTimeToSeconds(timeInner)
-        if (secondsAgo > 0) {
-            return Math.floor(Date.now() / 1000) - secondsAgo
+    /** seconds -> "55 min ago" / "2 wk 6 d ago" / "1 yr 2 mo ago" */
+    secondsToShortAge(s: number): string {
+        if (s < 60) {
+            return `${s} sec ago`
         }
-
-        // --- 5. "Added ..." text
-        const addedText = this.stripTags(block).match(
-            /Added\s+([\d\s,]+(?:minutes?|hours?|days?|weeks?|months?|years?)*)/i
-        )?.[1]
-        if (addedText) {
-            secondsAgo = this.relativeTimeToSeconds(addedText)
-            if (secondsAgo > 0) {
-                return Math.floor(Date.now() / 1000) - secondsAgo
-            }
+        const minutes = Math.floor(s / 60)
+        if (minutes < 60) {
+            return `${minutes} min ago`
         }
-
-        // --- 6. bare relative text after the chapter label
-        //     "18-eng-li 55 minutes" / "18-eng-li 2 weeks, 6 days"
-        const bare = this.stripTags(block).match(
-            /(?:^|\s)[0-9.\-]+[-\w]*\s+((?:\d+\s*(?:second|minute|hour|day|week|month|year)s?[\s,]*)+)/i
-        )?.[1]
-        if (bare) {
-            secondsAgo = this.relativeTimeToSeconds(bare)
-            if (secondsAgo > 0) {
-                return Math.floor(Date.now() / 1000) - secondsAgo
-            }
+        const hours = Math.floor(minutes / 60)
+        if (hours < 24) {
+            const remMin = minutes % 60
+            return remMin > 0
+                ? `${hours} hr ${remMin} min ago`
+                : `${hours} hr ago`
         }
-
-        return 0
+        const days = Math.floor(hours / 24)
+        if (days < 7) {
+            return `${days} d ago`
+        }
+        const weeks = Math.floor(days / 7)
+        if (weeks < 5) {
+            const remDays = days % 7
+            return remDays > 0
+                ? `${weeks} wk ${remDays} d ago`
+                : `${weeks} wk ago`
+        }
+        const months = Math.floor(days / 30)
+        if (months < 12) {
+            const remWeeks = Math.floor((days % 30) / 7)
+            return remWeeks > 0
+                ? `${months} mo ${remWeeks} wk ago`
+                : `${months} mo ago`
+        }
+        const years = Math.floor(days / 365)
+        const remMonths = Math.floor((days % 365) / 30)
+        return remMonths > 0
+            ? `${years} yr ${remMonths} mo ago`
+            : `${years} yr ago`
     }
 
     // ---------- update cards from /jumbo/manga/ ----------
@@ -504,6 +516,7 @@ export class Mgeko {
                     url: `${BASE}/manga/${mangaId}/`,
                     method: 'GET'
                 }),
+            ),
                 1
             )
             this.checkResponseError(response)
@@ -540,14 +553,16 @@ export class Mgeko {
             }
             seenIds.add(id)
 
+            // THE NEW APPROACH: bake the age into the chapter NAME
+            // so it's always visible no matter how the app renders
+            // the time field. "Ch. 18 · 55 min ago"
+            const age = this.extractChapterAge(block)
             chapters.push({
                 id,
                 langCode: 'en',
                 chapNum: Number(num) || 0,
-                name: '',
-                // Try ALL time formats on the full block - one will
-                // hit no matter which page variant we received.
-                time: this.extractChapterTime(block),
+                name: age ? `${age}` : '',
+                time: 0,
                 sortingIndex,
                 volume: 0,
                 group: ''

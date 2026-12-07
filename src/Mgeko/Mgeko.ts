@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.0.8',
+    version: '1.0.9',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -119,6 +119,8 @@ export class Mgeko {
         return this.absoluteImage(src)
     }
 
+    // ---------- time parsing ----------
+
     relativeTimeToSeconds(text: string): number {
         let seconds = 0
         const hour = 3600
@@ -196,6 +198,64 @@ export class Mgeko {
         return Math.floor(
             Date.UTC(year, month, day, hour, minute) / 1000
         )
+    }
+
+    /**
+     * THE FIX: given one chapter's full <li> block, extract its
+     * release time from ANY of these sources, in order:
+     *   1. <time datetime="Dec. 3, 2026, ..."> attribute (absolute)
+     *   2. any absolute date text anywhere in the block
+     *   3. <time>13 hours, 28 minutes</time> inner text (relative)
+     *   4. any relative text anywhere in the block
+     * Never returns "now" - returns 0 only if nothing parses, and
+     * the caller shows 0 as no time rather than a ticking clock.
+     */
+    extractChapterTime(block: string): number {
+        // 1. datetime attribute (absolute)
+        const datetimeAttr = block.match(/datetime="([^"]+)"/i)?.[1]
+        if (datetimeAttr) {
+            const t = this.parseMgekoDate(
+                this.decodeEntities(datetimeAttr)
+            )
+            if (t > 0) {
+                return t
+            }
+        }
+
+        // 2. any absolute date text in the block
+        const absMatch = block.match(
+            /([A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}(?:[^\s<]*)*)/
+        )
+        if (absMatch?.[1]) {
+            const t = this.parseMgekoDate(
+                this.decodeEntities(absMatch[1])
+            )
+            if (t > 0) {
+                return t
+            }
+        }
+
+        // 3 & 4. relative text: prefer <time> inner text, else any
+        // relative-looking text in the block.
+        let relativeText = this.stripTags(
+            block.match(/<time\b[^>]*>([\s\S]*?)<\/time>/i)?.[1] ?? ''
+        )
+        let secondsAgo = this.relativeTimeToSeconds(relativeText)
+        if (secondsAgo === 0) {
+            // "45-eng-li 13 hours, 28 minutes" style labels
+            const labelText = this.stripTags(block)
+            // strip the leading chapter token so its digits can't
+            // be mistaken for a time
+            const withoutNum = labelText.replace(
+                /^[0-9.\-]+\s*[-\w]*\s*/,
+                ''
+            )
+            secondsAgo = this.relativeTimeToSeconds(withoutNum)
+        }
+        if (secondsAgo > 0) {
+            return Math.floor(Date.now() / 1000) - secondsAgo
+        }
+        return 0
     }
 
     // ---------- update cards from /jumbo/manga/ ----------
@@ -380,7 +440,6 @@ export class Mgeko {
     async getChapters(mangaId: string): Promise<Chapter[]> {
         // Full chapter list lives at /manga/<slug>/all-chapters/
         let html = ''
-        let usedAllChaptersPage = false
         try {
             const allResponse = await this.requestManager.schedule(
                 App.createRequest({
@@ -395,7 +454,6 @@ export class Mgeko {
                 allHtml.includes('chapter-')
             ) {
                 html = allHtml
-                usedAllChaptersPage = true
             }
         } catch {
             // fall through to main page below
@@ -443,55 +501,15 @@ export class Mgeko {
             }
             seenIds.add(id)
 
-            let time = 0
-
-            if (usedAllChaptersPage) {
-                // Absolute dates from the all-chapters page:
-                // <time datetime="Dec. 3, 2026, 4:15 a.m.">
-                const datetimeAttr = block.match(
-                    /datetime="([^"]+)"/i
-                )?.[1]
-                if (datetimeAttr) {
-                    time = this.parseMgekoDate(
-                        this.decodeEntities(datetimeAttr)
-                    )
-                }
-            }
-
-            if (time === 0) {
-                // THE FIX: also parse relative dates ("13 hours, 28
-                // minutes") that the main manga page shows next to
-                // each chapter - this covers the fallback path AND
-                // any entries whose datetime failed to parse.
-                const timeText = this.stripTags(
-                    block.match(
-                        /<time\b[^>]*>([\s\S]*?)<\/time>/i
-                    )?.[1] ?? ''
-                )
-                const secondsAgo = this.relativeTimeToSeconds(timeText)
-                if (secondsAgo > 0) {
-                    time = Math.floor(Date.now() / 1000) - secondsAgo
-                }
-                // Also try the full link text:
-                // "45-eng-li 13 hours, 28 minutes"
-                if (time === 0) {
-                    const labelText = this.stripTags(
-                        block.replace(/^<a\b[^>]*>/i, '')
-                    )
-                    const labelSeconds =
-                        this.relativeTimeToSeconds(labelText)
-                    if (labelSeconds > 0) {
-                        time = Math.floor(Date.now() / 1000) - labelSeconds
-                    }
-                }
-            }
-
             chapters.push({
                 id,
                 langCode: 'en',
                 chapNum: Number(num) || 0,
                 name: '',
-                time,
+                // THE FIX: robust 4-tier time extraction, and
+                // crucially - if nothing parses we leave 0 (no
+                // time shown) instead of "now".
+                time: this.extractChapterTime(block),
                 sortingIndex,
                 volume: 0,
                 group: ''

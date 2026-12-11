@@ -27,12 +27,53 @@ import {
 
 const BASE = 'https://www.mgeko.cc'
 
+const FALLBACK_GENRES: Array<[string, string]> = [
+    ['action', 'Action'],
+    ['adult', 'Adult'],
+    ['adventure', 'Adventure'],
+    ['comedy', 'Comedy'],
+    ['cooking', 'Cooking'],
+    ['doujinshi', 'Doujinshi'],
+    ['drama', 'Drama'],
+    ['ecchi', 'Ecchi'],
+    ['fantasy', 'Fantasy'],
+    ['gender bender', 'Gender Bender'],
+    ['harem', 'Harem'],
+    ['historical', 'Historical'],
+    ['horror', 'Horror'],
+    ['isekai', 'Isekai'],
+    ['josei', 'Josei'],
+    ['martial arts', 'Martial Arts'],
+    ['mature', 'Mature'],
+    ['mecha', 'Mecha'],
+    ['medical', 'Medical'],
+    ['mystery', 'Mystery'],
+    ['one shot', 'One shot'],
+    ['psychological', 'Psychological'],
+    ['romance', 'Romance'],
+    ['school life', 'School Life'],
+    ['sci-fi', 'Sci-fi'],
+    ['seinen', 'Seinen'],
+    ['shoujo', 'Shoujo'],
+    ['shoujo ai', 'Shoujo Ai'],
+    ['shounen', 'Shounen'],
+    ['shounen ai', 'Shounen Ai'],
+    ['slice of life', 'Slice of Life'],
+    ['smut', 'Smut'],
+    ['sports', 'Sports'],
+    ['supernatural', 'Supernatural'],
+    ['tragedy', 'Tragedy'],
+    ['webtoons', 'Webtoons'],
+    ['yaoi', 'Yaoi'],
+    ['yuri', 'Yuri']
+]
+
 interface PageMetadata {
     page?: number
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.2.4',
+    version: '1.2.5',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -536,11 +577,21 @@ export class Mgeko implements CloudflareBypassRequestProviding {
     }
 
     async getSearchTags(): Promise<TagSection[]> {
-        let html = await this.helper.fetchHtml(`${BASE}/browse-comics/`)
-        let tags = this.parseGenreTags(html)
-        if (tags.length === 0) {
-            html = await this.helper.fetchHtml(`${BASE}/jumbo/manga/`)
+        let tags: Tag[] = []
+        try {
+            let html = await this.helper.fetchHtml(`${BASE}/browse-comics/`)
             tags = this.parseGenreTags(html)
+            if (tags.length === 0) {
+                html = await this.helper.fetchHtml(`${BASE}/jumbo/manga/`)
+                tags = this.parseGenreTags(html)
+            }
+        } catch {
+            // fall back to static genre list if Cloudflare blocks initial tag fetch
+        }
+        if (tags.length === 0) {
+            tags = FALLBACK_GENRES.map(([id, label]) =>
+                App.createTag({ id, label })
+            )
         }
         return [App.createTagSection({ id: '0', label: 'genres', tags })]
     }

@@ -27,6 +27,34 @@ import {
 
 const BASE = 'https://comix.st'
 
+const COMIX_GENRES: Array<[string, string]> = [
+    ['6', 'Action'],
+    ['7', 'Adventure'],
+    ['8', "Boys' Love"],
+    ['9', 'Comedy'],
+    ['10', 'Crime'],
+    ['11', 'Drama'],
+    ['12', 'Fantasy'],
+    ['13', "Girls' Love"],
+    ['14', 'Historical'],
+    ['15', 'Horror'],
+    ['16', 'Isekai'],
+    ['17', 'Magical Girls'],
+    ['18', 'Mecha'],
+    ['19', 'Medical'],
+    ['20', 'Mystery'],
+    ['21', 'Philosophical'],
+    ['22', 'Psychological'],
+    ['23', 'Romance'],
+    ['24', 'Sci-Fi'],
+    ['25', 'Slice of Life'],
+    ['26', 'Sports'],
+    ['27', 'Superhero'],
+    ['28', 'Thriller'],
+    ['29', 'Tragedy'],
+    ['30', 'Wuxia']
+]
+
 interface PageMetadata {
     page?: number
 }
@@ -55,7 +83,7 @@ interface ComixApiChapter {
 }
 
 export const ComixInfo: SourceInfo = {
-    version: '1.0.0',
+    version: '1.0.1',
     name: 'Comix',
     description: 'Extension that pulls manga and webtoons from comix.st.',
     author: 'YourName',
@@ -92,7 +120,9 @@ export class Comix implements CloudflareBypassRequestProviding {
         if (src.startsWith('//')) {
             return encodeURI(decodeEntities('https:' + src))
         }
-        return encodeURI(decodeEntities(BASE + (src.startsWith('/') ? src : '/' + src)))
+        return encodeURI(
+            decodeEntities(BASE + (src.startsWith('/') ? src : '/' + src))
+        )
     }
 
     private parseHomeCards(html: string): PartialSourceManga[] {
@@ -116,12 +146,21 @@ export class Comix implements CloudflareBypassRequestProviding {
                 .replace(/^<a\b[^>]*>/i, '')
                 .replace(/<\/a>$/i, '')
 
+            const titleTag =
+                inner.match(/<div\b[^>]*class=["'][^"']*card__title[^"']*["'][^>]*>/i)?.[0] ??
+                ''
+            const titleText = stripTags(
+                inner.match(
+                    /class=["'][^"']*card__title[^"']*["'][^>]*>([\s\S]*?)<\/div>/i
+                )?.[1] ?? ''
+            )
+            const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
+
             const title = decodeEntities(
-                stripTags(
-                    inner.match(
-                        /class=["'][^"']*card__title[^"']*["'][^>]*>([\s\S]*?)<\//i
-                    )?.[1] ?? ''
-                ) || getAttr(openTag, 'title')
+                getAttr(titleTag, 'title') ||
+                    titleText ||
+                    getAttr(openTag, 'title') ||
+                    getAttr(imgTag, 'alt')
             )
             if (!title) {
                 continue
@@ -129,19 +168,16 @@ export class Comix implements CloudflareBypassRequestProviding {
 
             const ch = stripTags(
                 inner.match(
-                    /class=["'][^"']*card__ch[^"']*["'][^>]*>([\s\S]*?)<\//i
+                    /class=["'][^"']*card__ch[^"']*["'][^>]*>([\s\S]*?)<\/span>/i
                 )?.[1] ?? ''
             )
             const time = stripTags(
                 inner.match(
-                    /class=["'][^"']*card__time[^"']*["'][^>]*>([\s\S]*?)<\//i
+                    /class=["'][^"']*card__time[^"']*["'][^>]*>([\s\S]*?)<\/span>/i
                 )?.[1] ?? ''
             )
             const subtitle = [ch, time].filter((x) => x.length > 0).join(' · ')
-            const image = imageSrcFromTag(
-                BASE,
-                inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
-            )
+            const image = imageSrcFromTag(BASE, imgTag)
 
             results.push(
                 App.createPartialSourceManga({
@@ -173,12 +209,17 @@ export class Comix implements CloudflareBypassRequestProviding {
             const inner = block
                 .replace(/^<a\b[^>]*>/i, '')
                 .replace(/<\/a>$/i, '')
+            const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
             const title = decodeEntities(
                 stripTags(
-                    inner.match(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i)?.[1] ??
+                    inner.match(
+                        /class=["'][^"']*card__title[^"']*["'][^>]*>([\s\S]*?)<\/div>/i
+                    )?.[1] ??
+                        inner.match(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i)?.[1] ??
                         ''
                 ) ||
                     getAttr(openTag, 'title') ||
+                    getAttr(imgTag, 'alt') ||
                     stripTags(inner)
             )
             if (!title || title.length < 2) {
@@ -186,10 +227,7 @@ export class Comix implements CloudflareBypassRequestProviding {
             }
             seen.add(mangaId)
 
-            const image = imageSrcFromTag(
-                BASE,
-                inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
-            )
+            const image = imageSrcFromTag(BASE, imgTag)
             results.push(
                 App.createPartialSourceManga({
                     mangaId,
@@ -488,25 +526,9 @@ export class Comix implements CloudflareBypassRequestProviding {
     }
 
     async getSearchTags(): Promise<TagSection[]> {
-        const html = await this.helper.fetchHtml(`${BASE}/browse`)
-        const tags: Tag[] = []
-        const seen = new Set<string>()
-
-        for (const block of html.match(
-            /<a\b[^>]*href=["'][^"']*genres_in=\d+[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
-        ) ?? []) {
-            const openEnd = block.indexOf('>')
-            const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block
-            const id =
-                getAttr(openTag, 'href').match(/genres_in=(\d+)/i)?.[1] ?? ''
-            const label = stripTags(
-                block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
-            )
-            if (id && label && !seen.has(id)) {
-                seen.add(id)
-                tags.push(App.createTag({ id, label }))
-            }
-        }
+        const tags = COMIX_GENRES.map(([id, label]) =>
+            App.createTag({ id, label })
+        )
         return [App.createTagSection({ id: '0', label: 'genres', tags })]
     }
 
@@ -549,9 +571,10 @@ export class Comix implements CloudflareBypassRequestProviding {
         sectionCallback: (section: HomeSection) => void
     ): Promise<void> {
         const html = await this.helper.fetchHtml(`${BASE}/`)
-        const sections = html.match(
-            /<section\b[^>]*class=["'][^"']*\bsection\b[^"']*["'][^>]*>[\s\S]*?<\/section>/gi
-        ) ?? []
+        const sections =
+            html.match(
+                /<section\b[^>]*class=["'][^"']*\bsection\b[^"']*["'][^>]*>[\s\S]*?<\/section>/gi
+            ) ?? []
 
         let emitted = 0
         for (const secHtml of sections) {
@@ -605,19 +628,45 @@ export class Comix implements CloudflareBypassRequestProviding {
                 ? 'order[chapter_updated_at]=desc'
                 : 'order[follows_total]=desc'
 
-        const raw = await this.helper.fetchHtml(
-            `${BASE}/api/v1/manga?${order}&page=${page}&limit=28&content_rating[]=safe&content_rating[]=suggestive`
-        )
-        const { items, hasMore } = this.parseApiMangaList(raw)
+        try {
+            const raw = await this.helper.fetchHtml(
+                `${BASE}/api/v1/manga?${order}&page=${page}&limit=28&content_rating[]=safe&content_rating[]=suggestive`
+            )
+            const { items, hasMore } = this.parseApiMangaList(raw)
+            if (items.length > 0) {
+                return App.createPagedResults({
+                    results: items,
+                    metadata: hasMore ? { page: page + 1 } : undefined
+                })
+            }
+        } catch (err) {
+            if (page > 1 || homepageSectionId !== 'latest_updates') {
+                throw err
+            }
+        }
 
-        return App.createPagedResults({
-            results: items,
-            metadata: hasMore ? { page: page + 1 } : undefined
-        })
+        if (page === 1 && homepageSectionId === 'latest_updates') {
+            const html = await this.helper.fetchHtml(`${BASE}/`)
+            const items = this.parseHomeCards(html)
+            return App.createPagedResults({
+                results: items,
+                metadata: items.length > 0 ? { page: 2 } : undefined
+            })
+        }
+
+        return App.createPagedResults({ results: [] })
     }
 
     async getCloudflareBypassRequestAsync(): Promise<Request> {
-        return this.helper.getBypassRequest(`${BASE}/`)
+        const ua = await this.requestManager.getDefaultUserAgent()
+        return App.createRequest({
+            url: `${BASE}/`,
+            method: 'GET',
+            headers: {
+                'user-agent': ua,
+                referer: `${BASE}/`
+            }
+        })
     }
 
     async getCloudflareBypassRequest(): Promise<Request> {

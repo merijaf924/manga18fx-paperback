@@ -28,12 +28,56 @@ import {
 const BASE = 'https://allporncomic.com'
 const PATH = '/porncomic'
 
+const FALLBACK_GENRES: Array<[string, string]> = [
+    ['porncomic-genre/3d-comic', '3D Comic'],
+    ['porncomic-genre/ahegao', 'Ahegao'],
+    ['porncomic-genre/anal', 'Anal'],
+    ['porncomic-genre/bdsm', 'BDSM'],
+    ['porncomic-genre/big-boobs', 'Big Boobs'],
+    ['porncomic-genre/big-butt', 'Big Butt'],
+    ['porncomic-genre/blowjob', 'Blowjob'],
+    ['porncomic-genre/bondage', 'Bondage'],
+    ['porncomic-genre/comic', 'Comic'],
+    ['porncomic-genre/creampie', 'Creampie'],
+    ['porncomic-genre/cuckold', 'Cuckold'],
+    ['porncomic-genre/dark-skin', 'Dark Skin'],
+    ['porncomic-genre/double-penetration', 'Double Penetration'],
+    ['porncomic-genre/elf', 'Elf'],
+    ['porncomic-genre/furry', 'Furry'],
+    ['porncomic-genre/futanari', 'Futanari'],
+    ['porncomic-genre/gangbang', 'Gangbang'],
+    ['porncomic-genre/group', 'Group'],
+    ['porncomic-genre/harem', 'Harem'],
+    ['porncomic-genre/hentai', 'Hentai'],
+    ['porncomic-genre/incest', 'Incest'],
+    ['porncomic-genre/interracial', 'Interracial'],
+    ['porncomic-genre/lesbian', 'Lesbian'],
+    ['porncomic-genre/milf', 'MILF'],
+    ['porncomic-genre/mind-control', 'Mind Control'],
+    ['porncomic-genre/monster', 'Monster'],
+    ['porncomic-genre/netorare', 'Netorare'],
+    ['porncomic-genre/oral', 'Oral'],
+    ['porncomic-genre/parody', 'Parody'],
+    ['porncomic-genre/pregnant', 'Pregnant'],
+    ['porncomic-genre/public', 'Public'],
+    ['porncomic-genre/shemale', 'Shemale'],
+    ['porncomic-genre/tentacles', 'Tentacles'],
+    ['porncomic-genre/three-some', 'Threesome'],
+    ['porncomic-genre/toys', 'Toys'],
+    ['porncomic-genre/transformation', 'Transformation'],
+    ['porncomic-genre/uncensored', 'Uncensored'],
+    ['porncomic-genre/virgin', 'Virgin'],
+    ['porncomic-genre/western', 'Western'],
+    ['porncomic-genre/yaoi', 'Yaoi'],
+    ['porncomic-genre/yuri', 'Yuri']
+]
+
 interface PageMetadata {
     page?: number
 }
 
 export const AllPornComicInfo: SourceInfo = {
-    version: '1.1.1',
+    version: '1.1.2',
     name: 'AllPornComic',
     description: 'Extension that pulls comics from allporncomic.com.',
     author: 'YourName',
@@ -91,7 +135,7 @@ export class AllPornComic implements CloudflareBypassRequestProviding {
                 id &&
                 label &&
                 label.length > 1 &&
-                label.length < 25 &&
+                label.length < 35 &&
                 !seen.has(id) &&
                 label.toLowerCase() !== 'all genres' &&
                 label.toLowerCase() !== 'genres'
@@ -383,11 +427,21 @@ export class AllPornComic implements CloudflareBypassRequestProviding {
     }
 
     async getSearchTags(): Promise<TagSection[]> {
-        let html = await this.helper.fetchHtml(`${BASE}${PATH}/`)
-        let tags = this.parseGenreTags(html)
-        if (tags.length === 0) {
-            html = await this.helper.fetchHtml(`${BASE}/`)
+        let tags: Tag[] = []
+        try {
+            let html = await this.helper.fetchHtml(`${BASE}${PATH}/`)
             tags = this.parseGenreTags(html)
+            if (tags.length === 0) {
+                html = await this.helper.fetchHtml(`${BASE}/`)
+                tags = this.parseGenreTags(html)
+            }
+        } catch {
+            // fall back to static genre list if Cloudflare blocks initial tag fetch
+        }
+        if (tags.length === 0) {
+            tags = FALLBACK_GENRES.map(([id, label]) =>
+                App.createTag({ id, label })
+            )
         }
         return [
             App.createTagSection({

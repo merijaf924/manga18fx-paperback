@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.2.0',
+    version: '1.2.1',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -34,7 +34,9 @@ export const MgekoInfo: SourceInfo = {
     contentRating: ContentRating.EVERYONE,
     websiteBaseURL: `${BASE}/jumbo/manga/`,
     intents:
-        SourceIntents.MANGA_CHAPTERS | SourceIntents.HOMEPAGE_SECTIONS,
+        SourceIntents.MANGA_CHAPTERS |
+        SourceIntents.HOMEPAGE_SECTIONS |
+        SourceIntents.CLOUDFLARE_BYPASS_REQUIRED,
     sourceTags: []
 }
 
@@ -163,16 +165,7 @@ export class Mgeko {
         return seconds
     }
 
-    /**
-     * Short human-readable age for the chapter NAME.
-     * Sources in order:
-     *   1. <time> inner relative text ("1 hour, 3 minutes")
-     *   2. "Added ..." text
-     *   3. bare relative text
-     *   4. datetime="..." attribute converted to an age
-     */
     extractChapterAge(block: string): string {
-        // 1. <time> inner relative text
         const timeInner = this.stripTags(
             block.match(/<time\b[^>]*>([\s\S]*?)<\/time>/i)?.[1] ?? ''
         )
@@ -183,7 +176,6 @@ export class Mgeko {
             }
         }
 
-        // 2. "Added ..." text
         const added = this.stripTags(block).match(
             /Added\s+((?:\d+\s*[a-z]+[\s,]*)+)/i
         )?.[1]
@@ -194,7 +186,6 @@ export class Mgeko {
             }
         }
 
-        // 3. bare relative text
         const bare = this.stripTags(block).match(
             /(?:^|\s)[0-9.\-]+[-\w]*\s+((?:\d+\s*(?:second|minute|hour|day|week|month|year)s?[\s,]*)+)/i
         )?.[1]
@@ -205,7 +196,6 @@ export class Mgeko {
             }
         }
 
-        // 4. datetime attribute -> age from now
         const dtAttr = this.decodeEntities(
             block.match(/datetime="([^"]+)"/i)?.[1] ?? ''
         )
@@ -267,7 +257,6 @@ export class Mgeko {
         return ''
     }
 
-    /** seconds -> "55 min ago" / "2 wk 6 d ago" etc. */
     secondsToShortAge(s: number): string {
         if (s < 60) {
             return `${s} sec ago`
@@ -310,18 +299,6 @@ export class Mgeko {
 
     // ---------- update cards from /jumbo/manga/ ----------
 
-    /**
-     * THE SITE CHANGED (2026-12): cards are now shaped like:
-     *   <a href=".../manga/<slug>/" title="Title">
-     *     <img src="cover">
-     *     [rating] **Title****Chapter 65-eng-li** _update_ Added 0 minutes
-     *   </a>
-     * - titles in bold (or <strong>/<b>) spans, not <h4> headings
-     * - chapter number is TEXT ("Chapter 65-eng-li"), not in the href
-     * - "Added X minutes/hours" relative time inside the card
-     * This parser handles BOTH the new bold-span shape and the
-     * old heading shape.
-     */
     parseUpdateCards(html: string): PartialSourceManga[] {
         const results: PartialSourceManga[] = []
         const seen = new Set<string>()
@@ -340,7 +317,6 @@ export class Mgeko {
             if (!slug || seen.has(slug)) {
                 continue
             }
-            seen.add(slug)
 
             const inner = block
                 .replace(/^<a\b[^>]*>/i, '')
@@ -351,9 +327,9 @@ export class Mgeko {
             if (!/Added\s+/i.test(text)) {
                 continue
             }
+            seen.add(slug)
 
-            // Title: <strong>/<b> bold span first (new shape),
-            // then <h4>-style heading (old shape), then title attr.
+            // Title: bold span (new markup), heading, then title attr
             let title = ''
             const boldMatch = inner.match(
                 /<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/i
@@ -376,8 +352,7 @@ export class Mgeko {
                 continue
             }
 
-            // Chapter number: "Chapter 65-eng-li" text in the card,
-            // or "chapter-N" in a href, or "Chapter N" heading.
+            // Chapter number: "Chapter 65-eng-li" text, then href
             let num = ''
             const chText = text.match(
                 /Chapter\s+([0-9]+(?:\.[0-9]+)?)(?:[-\s])/i
@@ -391,25 +366,18 @@ export class Mgeko {
                     )?.[1] ?? ''
             }
 
-            // Age from the "Added X" text
             const addedText = text.match(
                 /Added\s+([\d\s,]+(?:minutes?|hours?|days?|weeks?|months?|years?)[\s\S]*)/i
             )?.[1]
             const secondsAgo = addedText
                 ? this.relativeTimeToSeconds(addedText)
                 : 0
-            const age =
-                secondsAgo > 0
-                    ? this.secondsToShortAge(secondsAgo)
-                    : ''
+            const age = secondsAgo > 0 ? this.secondsToShortAge(secondsAgo) : ''
 
             const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
             const image = this.imageSrcFromTag(imgTag)
 
-            const subtitle = [
-                num ? 'Ch. ' + num : '',
-                age
-            ]
+            const subtitle = [num ? 'Ch. ' + num : '', age]
                 .filter((x) => x.length > 0)
                 .join(' · ')
 
@@ -519,7 +487,6 @@ export class Mgeko {
     }
 
     async getChapters(mangaId: string): Promise<Chapter[]> {
-        // Full chapter list lives at /manga/<slug>/all-chapters/
         let html = ''
         try {
             const allResponse = await this.requestManager.schedule(
@@ -709,7 +676,6 @@ export class Mgeko {
                 .replace(/^<a\b[^>]*>/i, '')
                 .replace(/<\/a>$/i, '')
 
-            // New bold-span title, then old heading, then title attr
             let title = ''
             const boldMatch = inner.match(
                 /<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/i
@@ -805,10 +771,18 @@ export class Mgeko {
     }
 
     async getCloudflareBypassRequestAsync(): Promise<Request> {
+        this.requestManager?.cookieStore?.getAllCookies().forEach((x) => {
+            this.requestManager?.cookieStore?.removeCookie(x)
+        })
+
         return App.createRequest({
             url: `${BASE}/jumbo/manga/`,
             method: 'GET',
-            headers: { referer: `${BASE}/`, origin: BASE }
+            headers: {
+                referer: `${BASE}/`,
+                origin: BASE,
+                'user-agent': await this.requestManager.getDefaultUserAgent()
+            }
         })
     }
 
@@ -817,6 +791,15 @@ export class Mgeko {
     }
 
     checkResponseError(response: Response): void {
+        // 403/503 = Cloudflare challenge. Tell the user instead of
+        // silently showing nothing.
+        if (response.status === 403 || response.status === 503) {
+            throw new Error(
+                'CLOUDFLARE BYPASS REQUIRED:\n' +
+                    'Press the cloud icon on this source to complete ' +
+                    'the check, then try again.'
+            )
+        }
         if (response.status === 404) {
             throw new Error(`Page not found: ${response.request.url}`)
         }

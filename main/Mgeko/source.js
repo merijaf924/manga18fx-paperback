@@ -728,39 +728,6 @@ var _Sources = (() => {
     MgekoInfo: () => MgekoInfo
   });
   var import_types = __toESM(require_lib());
-
-  // src/Manga18FX/components/SourceRequestManager.ts
-  var getSourceRequestManager = (sourceUrl) => {
-    const self = App.createRequestManager({
-      requestsPerSecond: 3,
-      requestTimeout: 2e4,
-      interceptor: {
-        interceptRequest: async (request) => {
-          request.headers = {
-            ...request.headers ?? {},
-            ...{
-              "user-agent": await self.getDefaultUserAgent(),
-              // Referer is required so images hosted on
-              // img01.manga18fx.com load correctly.
-              referer: `${sourceUrl}/`,
-              origin: sourceUrl
-            }
-          };
-          request.url = request.url.replace(/^http:/, "https:");
-          return request;
-        },
-        interceptResponse: async (response) => {
-          if (response.headers.location) {
-            response.headers.location = response.headers.location.replace(/^http:/, "https:");
-          }
-          return response;
-        }
-      }
-    });
-    return self;
-  };
-
-  // src/Mgeko/Mgeko.ts
   var BASE = "https://www.mgeko.cc";
   var CF_BODY_RE = /Just a moment|cf-chl-|_cf_chl_opt|cf_chl_prog|g-recaptcha|challenge-platform/i;
   function headerValue(headers, name) {
@@ -778,6 +745,17 @@ var _Sources = (() => {
       }
     }
     return "";
+  }
+  function hostOf(url) {
+    const m = url.match(/^https?:\/\/([^/:?#]+)/i);
+    return (m?.[1] ?? "").toLowerCase();
+  }
+  function cookieMatchesHost(cookieDomain, host) {
+    if (!cookieDomain || !host) {
+      return true;
+    }
+    const clean = cookieDomain.replace(/^\./, "").toLowerCase();
+    return host === clean || host.endsWith("." + clean);
   }
   function isCloudflareChallenge(status, headers, body) {
     if (headerValue(headers, "cf-mitigated").toLowerCase() === "challenge") {
@@ -816,8 +794,79 @@ var _Sources = (() => {
   };
   var Mgeko = class {
     constructor() {
-      this.requestManager = getSourceRequestManager(BASE);
       this.stateManager = App.createSourceStateManager();
+      this.hydratedCookies = false;
+      this.storedCookies = {};
+      this.requestManager = App.createRequestManager({
+        requestsPerSecond: 4,
+        requestTimeout: 2e4,
+        interceptor: {
+          interceptRequest: async (request) => {
+            if (!this.hydratedCookies) {
+              this.hydratedCookies = true;
+              try {
+                const saved = await this.stateManager.retrieve(
+                  "stored_cookies"
+                );
+                if (saved && typeof saved === "object") {
+                  this.storedCookies = { ...saved, ...this.storedCookies };
+                }
+              } catch {
+              }
+            }
+            const host = hostOf(request.url);
+            const merged = { ...this.storedCookies };
+            const storeCookies = this.requestManager?.cookieStore?.getAllCookies() ?? [];
+            let storeChanged = false;
+            for (const c of storeCookies) {
+              if (!cookieMatchesHost(c.domain, host)) {
+                continue;
+              }
+              if (c.expires && c.expires.getTime() <= Date.now()) {
+                if (c.name in this.storedCookies) {
+                  delete this.storedCookies[c.name];
+                  delete merged[c.name];
+                  storeChanged = true;
+                }
+                continue;
+              }
+              if (this.storedCookies[c.name] !== c.value) {
+                this.storedCookies[c.name] = c.value;
+                storeChanged = true;
+              }
+              merged[c.name] = c.value;
+            }
+            if (storeChanged) {
+              void this.stateManager.store(
+                "stored_cookies",
+                this.storedCookies
+              );
+            }
+            for (const c of request.cookies ?? []) {
+              merged[c.name] = c.value;
+            }
+            const cookieList = Object.keys(merged).map(
+              (name) => App.createCookie({
+                name,
+                value: merged[name] ?? "",
+                domain: host || hostOf(BASE),
+                path: "/"
+              })
+            );
+            request.headers = {
+              ...request.headers ?? {},
+              referer: request.headers?.referer ?? `${BASE}/`
+            };
+            if (cookieList.length > 0) {
+              request.cookies = cookieList;
+            }
+            return request;
+          },
+          interceptResponse: async (response) => {
+            return response;
+          }
+        }
+      });
     }
     // ---------- tiny HTML helpers (no cheerio) ----------
     decodeEntities(input) {
@@ -1413,8 +1462,15 @@ var _Sources = (() => {
       });
     }
     async getCloudflareBypassRequestAsync() {
+      const ua = await this.requestManager.getDefaultUserAgent();
       if (this.pendingChallenge) {
-        const req = this.pendingChallenge;
+        const req = App.createRequest({
+          url: this.pendingChallenge.url,
+          method: "GET",
+          headers: {
+            "user-agent": ua
+          }
+        });
         this.pendingChallenge = void 0;
         return req;
       }
@@ -1422,7 +1478,7 @@ var _Sources = (() => {
         url: `${BASE}/jumbo/manga/`,
         method: "GET",
         headers: {
-          "user-agent": await this.requestManager.getDefaultUserAgent()
+          "user-agent": ua
         }
       });
     }
@@ -1431,14 +1487,7 @@ var _Sources = (() => {
     }
     checkResponseError(response) {
       const body = typeof response.data === "string" ? response.data : "";
-      if (isCloudflareChallenge(response.status, response.headers, body)) {
-        this.pendingChallenge = App.createRequest({
-          url: response.request?.url || `${BASE}/jumbo/manga/`,
-          method: "GET"
-        });
-        throw new CloudflareError(this.pendingChallenge);
-      }
-      if (response.status === 403 || response.status === 503) {
+      if (isCloudflareChallenge(response.status, response.headers, body) || response.status === 403 || response.status === 503) {
         this.pendingChallenge = App.createRequest({
           url: response.request?.url || `${BASE}/jumbo/manga/`,
           method: "GET"

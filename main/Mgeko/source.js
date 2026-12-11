@@ -798,7 +798,7 @@ var _Sources = (() => {
       this.hydratedCookies = false;
       this.storedCookies = {};
       this.requestManager = App.createRequestManager({
-        requestsPerSecond: 4,
+        requestsPerSecond: 2,
         requestTimeout: 2e4,
         interceptor: {
           interceptRequest: async (request) => {
@@ -1487,7 +1487,7 @@ var _Sources = (() => {
     }
     checkResponseError(response) {
       const body = typeof response.data === "string" ? response.data : "";
-      if (isCloudflareChallenge(response.status, response.headers, body) || response.status === 403 || response.status === 503) {
+      if (isCloudflareChallenge(response.status, response.headers, body)) {
         this.pendingChallenge = App.createRequest({
           url: response.request?.url || `${BASE}/jumbo/manga/`,
           method: "GET"
@@ -1496,6 +1496,11 @@ var _Sources = (() => {
       }
       if (response.status === 404) {
         throw new Error(`Page not found: ${response.request.url}`);
+      }
+      if (response.status >= 400) {
+        throw new Error(
+          `HTTP ${response.status} on ${response.request?.url ?? "request"}`
+        );
       }
       this.pendingChallenge = void 0;
     }

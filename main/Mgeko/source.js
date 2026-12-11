@@ -763,7 +763,7 @@ var _Sources = (() => {
   // src/Mgeko/Mgeko.ts
   var BASE = "https://www.mgeko.cc";
   var MgekoInfo = {
-    version: "1.1.2",
+    version: "1.2.1",
     name: "Mgeko",
     description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
@@ -771,7 +771,7 @@ var _Sources = (() => {
     icon: "icon.png",
     contentRating: import_types.ContentRating.EVERYONE,
     websiteBaseURL: `${BASE}/jumbo/manga/`,
-    intents: import_types.SourceIntents.MANGA_CHAPTERS | import_types.SourceIntents.HOMEPAGE_SECTIONS,
+    intents: import_types.SourceIntents.MANGA_CHAPTERS | import_types.SourceIntents.HOMEPAGE_SECTIONS | import_types.SourceIntents.CLOUDFLARE_BYPASS_REQUIRED,
     sourceTags: []
   };
   var Mgeko = class {
@@ -871,14 +871,6 @@ var _Sources = (() => {
       }
       return seconds;
     }
-    /**
-     * Short human-readable age for the chapter NAME, extracted
-     * from the chapter's raw <a> block. Sources, in order:
-     *   1. <time> inner relative text ("1 hour, 3 minutes")
-     *   2. "Added ..." text
-     *   3. bare relative text after the label
-     *   4. the datetime="..." attribute, converted to an age
-     */
     extractChapterAge(block) {
       const timeInner = this.stripTags(
         block.match(/<time\b[^>]*>([\s\S]*?)<\/time>/i)?.[1] ?? ""
@@ -976,7 +968,6 @@ var _Sources = (() => {
       }
       return "";
     }
-    /** seconds -> "55 min ago" / "2 wk 6 d ago" etc. */
     secondsToShortAge(s) {
       if (s < 60) {
         return `${s} sec ago`;
@@ -1025,38 +1016,50 @@ var _Sources = (() => {
         }
         const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
         const text = this.stripTags(inner);
-        const addedMatch = text.match(/Added\s+([\d\s,]+?)(?:\s|$)/i);
-        if (!addedMatch) {
+        if (!/Added\s+/i.test(text)) {
           continue;
         }
         seen.add(slug);
-        const addedText = addedMatch[1]?.trim() ?? "";
-        const secondsAgo = this.relativeTimeToSeconds(addedText);
-        const time = secondsAgo > 0 ? Math.floor(Date.now() / 1e3) - secondsAgo : 0;
-        let title = this.getAttr(openTag, "title");
-        if (!title) {
-          const chunks = text.split(/\s*[|·]\s*/);
-          title = chunks.length > 0 ? chunks.reduce(
-            (a, b) => a.length >= b.length ? a : b
-          ) : "";
+        let title = "";
+        const boldMatch = inner.match(
+          /<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/i
+        );
+        if (boldMatch?.[1]) {
+          title = this.stripTags(boldMatch[1]);
         }
+        if (!title) {
+          title = this.stripTags(
+            inner.match(
+              /<h[2-6][^>]*>([\s\S]*?)<\/h[2-6]>/i
+            )?.[1] ?? ""
+          );
+        }
+        if (!title) {
+          title = this.getAttr(openTag, "title");
+        }
+        title = this.decodeEntities(title);
         if (!title || title.length < 2) {
           continue;
         }
-        let num = inner.match(
-          /chapter-([0-9]+(?:\.[0-9]+)?)/i
-        )?.[1] ?? "";
-        if (!num) {
-          num = text.match(
-            /Chapter\s+([0-9]+(?:\.[0-9]+)?)/i
+        let num = "";
+        const chText = text.match(
+          /Chapter\s+([0-9]+(?:\.[0-9]+)?)(?:[-\s])/i
+        );
+        if (chText?.[1]) {
+          num = chText[1];
+        } else {
+          num = inner.match(
+            /chapter-([0-9]+(?:\.[0-9]+)?)/i
           )?.[1] ?? "";
         }
+        const addedText = text.match(
+          /Added\s+([\d\s,]+(?:minutes?|hours?|days?|weeks?|months?|years?)[\s\S]*)/i
+        )?.[1];
+        const secondsAgo = addedText ? this.relativeTimeToSeconds(addedText) : 0;
+        const age = secondsAgo > 0 ? this.secondsToShortAge(secondsAgo) : "";
         const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
         const image = this.imageSrcFromTag(imgTag);
-        const subtitle = [
-          num ? "Ch. " + num : "",
-          addedText ? "Added " + addedText : ""
-        ].filter((x) => x.length > 0).join(" \xB7 ");
+        const subtitle = [num ? "Ch. " + num : "", age].filter((x) => x.length > 0).join(" \xB7 ");
         results.push(
           App.createPartialSourceManga({
             mangaId: slug,
@@ -1195,12 +1198,11 @@ var _Sources = (() => {
           continue;
         }
         seenIds.add(id);
-        const age = this.extractChapterAge(block);
         chapters.push({
           id,
           langCode: "en",
           chapNum: Number(num) || 0,
-          name: age,
+          name: this.extractChapterAge(block),
           time: 0,
           sortingIndex,
           volume: 0,
@@ -1294,10 +1296,27 @@ var _Sources = (() => {
         }
         seen.add(slug);
         const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
-        let title = this.getAttr(openTag, "title");
+        let title = "";
+        const boldMatch = inner.match(
+          /<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/i
+        );
+        if (boldMatch?.[1]) {
+          title = this.stripTags(boldMatch[1]);
+        }
+        if (!title) {
+          title = this.stripTags(
+            inner.match(
+              /<h[2-6][^>]*>([\s\S]*?)<\/h[2-6]>/i
+            )?.[1] ?? ""
+          );
+        }
+        if (!title) {
+          title = this.getAttr(openTag, "title");
+        }
         if (!title) {
           title = this.stripTags(inner);
         }
+        title = this.decodeEntities(title);
         const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
         const image = this.imageSrcFromTag(imgTag);
         if (!title || title.length < 2) {
@@ -1354,16 +1373,28 @@ var _Sources = (() => {
       });
     }
     async getCloudflareBypassRequestAsync() {
+      this.requestManager?.cookieStore?.getAllCookies().forEach((x) => {
+        this.requestManager?.cookieStore?.removeCookie(x);
+      });
       return App.createRequest({
         url: `${BASE}/jumbo/manga/`,
         method: "GET",
-        headers: { referer: `${BASE}/`, origin: BASE }
+        headers: {
+          referer: `${BASE}/`,
+          origin: BASE,
+          "user-agent": await this.requestManager.getDefaultUserAgent()
+        }
       });
     }
     async getCloudflareBypassRequest() {
       return this.getCloudflareBypassRequestAsync();
     }
     checkResponseError(response) {
+      if (response.status === 403 || response.status === 503) {
+        throw new Error(
+          "CLOUDFLARE BYPASS REQUIRED:\nPress the cloud icon on this source to complete the check, then try again."
+        );
+      }
       if (response.status === 404) {
         throw new Error(`Page not found: ${response.request.url}`);
       }

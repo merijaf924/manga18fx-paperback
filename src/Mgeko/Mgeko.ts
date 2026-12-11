@@ -25,7 +25,7 @@ interface PageMetadata {
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.1.2',
+    version: '1.2.1',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -34,7 +34,9 @@ export const MgekoInfo: SourceInfo = {
     contentRating: ContentRating.EVERYONE,
     websiteBaseURL: `${BASE}/jumbo/manga/`,
     intents:
-        SourceIntents.MANGA_CHAPTERS | SourceIntents.HOMEPAGE_SECTIONS,
+        SourceIntents.MANGA_CHAPTERS |
+        SourceIntents.HOMEPAGE_SECTIONS |
+        SourceIntents.CLOUDFLARE_BYPASS_REQUIRED,
     sourceTags: []
 }
 
@@ -163,16 +165,7 @@ export class Mgeko {
         return seconds
     }
 
-    /**
-     * Short human-readable age for the chapter NAME, extracted
-     * from the chapter's raw <a> block. Sources, in order:
-     *   1. <time> inner relative text ("1 hour, 3 minutes")
-     *   2. "Added ..." text
-     *   3. bare relative text after the label
-     *   4. the datetime="..." attribute, converted to an age
-     */
     extractChapterAge(block: string): string {
-        // 1. <time> inner relative text
         const timeInner = this.stripTags(
             block.match(/<time\b[^>]*>([\s\S]*?)<\/time>/i)?.[1] ?? ''
         )
@@ -183,7 +176,6 @@ export class Mgeko {
             }
         }
 
-        // 2. "Added ..." text
         const added = this.stripTags(block).match(
             /Added\s+((?:\d+\s*[a-z]+[\s,]*)+)/i
         )?.[1]
@@ -194,7 +186,6 @@ export class Mgeko {
             }
         }
 
-        // 3. bare relative text after the label
         const bare = this.stripTags(block).match(
             /(?:^|\s)[0-9.\-]+[-\w]*\s+((?:\d+\s*(?:second|minute|hour|day|week|month|year)s?[\s,]*)+)/i
         )?.[1]
@@ -205,12 +196,10 @@ export class Mgeko {
             }
         }
 
-        // 4. datetime attribute -> age from now
         const dtAttr = this.decodeEntities(
             block.match(/datetime="([^"]+)"/i)?.[1] ?? ''
         )
         if (dtAttr) {
-            // ISO first
             const iso = dtAttr.match(
                 /(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/
             )
@@ -229,7 +218,6 @@ export class Mgeko {
                     return this.secondsToShortAge(diff)
                 }
             }
-            // Site format: "Dec. 7, 2026, 5:37 a.m."
             const months: Record<string, number> = {
                 jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
                 jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11
@@ -269,7 +257,6 @@ export class Mgeko {
         return ''
     }
 
-    /** seconds -> "55 min ago" / "2 wk 6 d ago" etc. */
     secondsToShortAge(s: number): string {
         if (s < 60) {
             return `${s} sec ago`
@@ -336,51 +323,61 @@ export class Mgeko {
                 .replace(/<\/a>$/i, '')
             const text = this.stripTags(inner)
 
-            const addedMatch = text.match(/Added\s+([\d\s,]+?)(?:\s|$)/i)
-            if (!addedMatch) {
+            // Only update cards carry an "Added ..." timestamp.
+            if (!/Added\s+/i.test(text)) {
                 continue
             }
             seen.add(slug)
 
-            const addedText = addedMatch[1]?.trim() ?? ''
-            const secondsAgo = this.relativeTimeToSeconds(addedText)
-            const time =
-                secondsAgo > 0
-                    ? Math.floor(Date.now() / 1000) - secondsAgo
-                    : 0
-
-            let title = this.getAttr(openTag, 'title')
-            if (!title) {
-                const chunks = text.split(/\s*[|·]\s*/)
-                title =
-                    chunks.length > 0
-                        ? chunks.reduce((a, b) =>
-                              a.length >= b.length ? a : b
-                          )
-                        : ''
+            // Title: bold span (new markup), heading, then title attr
+            let title = ''
+            const boldMatch = inner.match(
+                /<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/i
+            )
+            if (boldMatch?.[1]) {
+                title = this.stripTags(boldMatch[1])
             }
+            if (!title) {
+                title = this.stripTags(
+                    inner.match(
+                        /<h[2-6][^>]*>([\s\S]*?)<\/h[2-6]>/i
+                    )?.[1] ?? ''
+                )
+            }
+            if (!title) {
+                title = this.getAttr(openTag, 'title')
+            }
+            title = this.decodeEntities(title)
             if (!title || title.length < 2) {
                 continue
             }
 
-            let num =
-                inner.match(
-                    /chapter-([0-9]+(?:\.[0-9]+)?)/i
-                )?.[1] ?? ''
-            if (!num) {
+            // Chapter number: "Chapter 65-eng-li" text, then href
+            let num = ''
+            const chText = text.match(
+                /Chapter\s+([0-9]+(?:\.[0-9]+)?)(?:[-\s])/i
+            )
+            if (chText?.[1]) {
+                num = chText[1]
+            } else {
                 num =
-                    text.match(
-                        /Chapter\s+([0-9]+(?:\.[0-9]+)?)/i
+                    inner.match(
+                        /chapter-([0-9]+(?:\.[0-9]+)?)/i
                     )?.[1] ?? ''
             }
+
+            const addedText = text.match(
+                /Added\s+([\d\s,]+(?:minutes?|hours?|days?|weeks?|months?|years?)[\s\S]*)/i
+            )?.[1]
+            const secondsAgo = addedText
+                ? this.relativeTimeToSeconds(addedText)
+                : 0
+            const age = secondsAgo > 0 ? this.secondsToShortAge(secondsAgo) : ''
 
             const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
             const image = this.imageSrcFromTag(imgTag)
 
-            const subtitle = [
-                num ? 'Ch. ' + num : '',
-                addedText ? 'Added ' + addedText : ''
-            ]
+            const subtitle = [num ? 'Ch. ' + num : '', age]
                 .filter((x) => x.length > 0)
                 .join(' · ')
 
@@ -490,7 +487,6 @@ export class Mgeko {
     }
 
     async getChapters(mangaId: string): Promise<Chapter[]> {
-        // Full chapter list lives at /manga/<slug>/all-chapters/
         let html = ''
         try {
             const allResponse = await this.requestManager.schedule(
@@ -553,15 +549,11 @@ export class Mgeko {
             }
             seenIds.add(id)
 
-            // Bake the age into the name: "Ch. 18" shows with the
-            // age text beside it. time stays 0 (app renders it as
-            // a ticking clock we can't control).
-            const age = this.extractChapterAge(block)
             chapters.push({
                 id,
                 langCode: 'en',
                 chapNum: Number(num) || 0,
-                name: age,
+                name: this.extractChapterAge(block),
                 time: 0,
                 sortingIndex,
                 volume: 0,
@@ -683,10 +675,29 @@ export class Mgeko {
             const inner = block
                 .replace(/^<a\b[^>]*>/i, '')
                 .replace(/<\/a>$/i, '')
-            let title = this.getAttr(openTag, 'title')
+
+            let title = ''
+            const boldMatch = inner.match(
+                /<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/i
+            )
+            if (boldMatch?.[1]) {
+                title = this.stripTags(boldMatch[1])
+            }
+            if (!title) {
+                title = this.stripTags(
+                    inner.match(
+                        /<h[2-6][^>]*>([\s\S]*?)<\/h[2-6]>/i
+                    )?.[1] ?? ''
+                )
+            }
+            if (!title) {
+                title = this.getAttr(openTag, 'title')
+            }
             if (!title) {
                 title = this.stripTags(inner)
             }
+            title = this.decodeEntities(title)
+
             const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? ''
             const image = this.imageSrcFromTag(imgTag)
             if (!title || title.length < 2) {
@@ -760,10 +771,18 @@ export class Mgeko {
     }
 
     async getCloudflareBypassRequestAsync(): Promise<Request> {
+        this.requestManager?.cookieStore?.getAllCookies().forEach((x) => {
+            this.requestManager?.cookieStore?.removeCookie(x)
+        })
+
         return App.createRequest({
             url: `${BASE}/jumbo/manga/`,
             method: 'GET',
-            headers: { referer: `${BASE}/`, origin: BASE }
+            headers: {
+                referer: `${BASE}/`,
+                origin: BASE,
+                'user-agent': await this.requestManager.getDefaultUserAgent()
+            }
         })
     }
 
@@ -772,6 +791,15 @@ export class Mgeko {
     }
 
     checkResponseError(response: Response): void {
+        // 403/503 = Cloudflare challenge. Tell the user instead of
+        // silently showing nothing.
+        if (response.status === 403 || response.status === 503) {
+            throw new Error(
+                'CLOUDFLARE BYPASS REQUIRED:\n' +
+                    'Press the cloud icon on this source to complete ' +
+                    'the check, then try again.'
+            )
+        }
         if (response.status === 404) {
             throw new Error(`Page not found: ${response.request.url}`)
         }

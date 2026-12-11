@@ -728,7 +728,8 @@ var _Sources = (() => {
     MgekoInfo: () => MgekoInfo
   });
   var import_types = __toESM(require_lib());
-  var BASE = "https://www.mgeko.cc";
+
+  // src/Manga18FX/components/SourceRequestManager.ts
   var CF_BODY_RE = /Just a moment|cf-chl-|_cf_chl_opt|cf_chl_prog|g-recaptcha|challenge-platform/i;
   function headerValue(headers, name) {
     if (!headers) {
@@ -780,8 +781,174 @@ var _Sources = (() => {
       this.request = request;
     }
   };
+  function getSourceRequestManager(baseUrl, options = {}) {
+    let hydrated = false;
+    let storedCookies = {};
+    const manager = App.createRequestManager({
+      requestsPerSecond: options.requestsPerSecond ?? 3,
+      requestTimeout: options.requestTimeout ?? 2e4,
+      interceptor: {
+        interceptRequest: async (request) => {
+          if (!hydrated && options.stateManager) {
+            hydrated = true;
+            try {
+              const saved = await options.stateManager.retrieve(
+                "stored_cookies"
+              );
+              if (saved && typeof saved === "object") {
+                storedCookies = { ...saved, ...storedCookies };
+              }
+            } catch {
+            }
+          }
+          const host = hostOf(request.url);
+          const merged = { ...storedCookies };
+          const storeCookies = manager.cookieStore?.getAllCookies() ?? [];
+          let storeChanged = false;
+          for (const c of storeCookies) {
+            if (!cookieMatchesHost(c.domain, host)) {
+              continue;
+            }
+            if (c.expires && c.expires.getTime() <= Date.now()) {
+              if (c.name in storedCookies) {
+                delete storedCookies[c.name];
+                delete merged[c.name];
+                storeChanged = true;
+              }
+              continue;
+            }
+            if (storedCookies[c.name] !== c.value) {
+              storedCookies[c.name] = c.value;
+              storeChanged = true;
+            }
+            merged[c.name] = c.value;
+          }
+          if (storeChanged && options.stateManager) {
+            void options.stateManager.store(
+              "stored_cookies",
+              storedCookies
+            );
+          }
+          for (const c of request.cookies ?? []) {
+            merged[c.name] = c.value;
+          }
+          const cookieList = Object.keys(merged).map(
+            (name) => App.createCookie({
+              name,
+              value: merged[name] ?? "",
+              domain: host || hostOf(baseUrl),
+              path: "/"
+            })
+          );
+          const ua = await manager.getDefaultUserAgent();
+          const defaultReferer = options.refererFor ? options.refererFor(request.url) : `${baseUrl}/`;
+          request.headers = {
+            ...request.headers ?? {},
+            "user-agent": request.headers?.["user-agent"] ?? request.headers?.["User-Agent"] ?? ua,
+            referer: request.headers?.referer ?? defaultReferer
+          };
+          if (cookieList.length > 0) {
+            request.cookies = cookieList;
+          }
+          return request;
+        },
+        interceptResponse: async (response) => {
+          return response;
+        }
+      }
+    });
+    return manager;
+  }
+  var SourceHelper = class {
+    constructor(baseUrl, requestManager) {
+      this.baseUrl = baseUrl;
+      this.requestManager = requestManager;
+    }
+    async fetchHtml(url) {
+      const response = await this.requestManager.schedule(
+        App.createRequest({ url, method: "GET" }),
+        1
+      );
+      this.checkResponseError(response);
+      return response.data;
+    }
+    checkResponseError(response) {
+      const body = typeof response.data === "string" ? response.data : "";
+      if (isCloudflareChallenge(response.status, response.headers, body)) {
+        this.pendingChallenge = App.createRequest({
+          url: response.request?.url || `${this.baseUrl}/`,
+          method: "GET"
+        });
+        throw new CloudflareError(this.pendingChallenge);
+      }
+      if (response.status === 404) {
+        throw new Error(`Page not found: ${response.request.url}`);
+      }
+      if (response.status >= 400) {
+        throw new Error(
+          `HTTP ${response.status} on ${response.request?.url ?? "request"}`
+        );
+      }
+    }
+    async getBypassRequest(fallbackUrl, referer) {
+      const ua = await this.requestManager.getDefaultUserAgent();
+      const target = this.pendingChallenge?.url || fallbackUrl;
+      this.pendingChallenge = void 0;
+      return App.createRequest({
+        url: target,
+        method: "GET",
+        headers: {
+          "user-agent": ua,
+          referer: referer ?? `${this.baseUrl}/`
+        }
+      });
+    }
+  };
+  function decodeEntities(input) {
+    return input.replace(
+      /&#x([0-9a-f]+);/gi,
+      (_m, h) => String.fromCharCode(parseInt(h, 16))
+    ).replace(
+      /&#(\d+);/g,
+      (_m, d) => String.fromCharCode(parseInt(d, 10))
+    ).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&nbsp;/gi, " ").replace(/\u00a0/g, " ").trim();
+  }
+  function stripTags(input) {
+    return decodeEntities(
+      input.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")
+    );
+  }
+  function getAttr(tag, name) {
+    const m = tag.match(new RegExp(name + '\\s*=\\s*"([^"]*)"', "i"));
+    return m?.[1] ?? "";
+  }
+  function absoluteImage(baseUrl, src) {
+    if (!src || src.startsWith("data:")) {
+      return "";
+    }
+    let full = src;
+    if (full.startsWith("//")) {
+      full = "https:" + full;
+    } else if (!full.startsWith("http")) {
+      full = baseUrl + (full.startsWith("/") ? full : "/" + full);
+    }
+    return encodeURI(decodeEntities(full));
+  }
+  function imageSrcFromTag(baseUrl, imgTag) {
+    if (!imgTag) {
+      return "";
+    }
+    const src = getAttr(imgTag, "data-src") || getAttr(imgTag, "data-lazy-src") || getAttr(imgTag, "data-original") || getAttr(imgTag, "src") || getAttr(imgTag, "srcset").split(" ")[0] || "";
+    if (!src || src.startsWith("data:") || src.includes("dflazy") || src.includes("placeholder") || src.includes("loading") || src.includes(".svg")) {
+      return "";
+    }
+    return absoluteImage(baseUrl, src);
+  }
+
+  // src/Mgeko/Mgeko.ts
+  var BASE = "https://www.mgeko.cc";
   var MgekoInfo = {
-    version: "1.2.1",
+    version: "1.2.3",
     name: "Mgeko",
     description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
@@ -795,135 +962,21 @@ var _Sources = (() => {
   var Mgeko = class {
     constructor() {
       this.stateManager = App.createSourceStateManager();
-      this.hydratedCookies = false;
-      this.storedCookies = {};
-      this.requestManager = App.createRequestManager({
+      this.requestManager = getSourceRequestManager(BASE, {
         requestsPerSecond: 2,
-        requestTimeout: 2e4,
-        interceptor: {
-          interceptRequest: async (request) => {
-            if (!this.hydratedCookies) {
-              this.hydratedCookies = true;
-              try {
-                const saved = await this.stateManager.retrieve(
-                  "stored_cookies"
-                );
-                if (saved && typeof saved === "object") {
-                  this.storedCookies = { ...saved, ...this.storedCookies };
-                }
-              } catch {
-              }
-            }
-            const host = hostOf(request.url);
-            const merged = { ...this.storedCookies };
-            const storeCookies = this.requestManager?.cookieStore?.getAllCookies() ?? [];
-            let storeChanged = false;
-            for (const c of storeCookies) {
-              if (!cookieMatchesHost(c.domain, host)) {
-                continue;
-              }
-              if (c.expires && c.expires.getTime() <= Date.now()) {
-                if (c.name in this.storedCookies) {
-                  delete this.storedCookies[c.name];
-                  delete merged[c.name];
-                  storeChanged = true;
-                }
-                continue;
-              }
-              if (this.storedCookies[c.name] !== c.value) {
-                this.storedCookies[c.name] = c.value;
-                storeChanged = true;
-              }
-              merged[c.name] = c.value;
-            }
-            if (storeChanged) {
-              void this.stateManager.store(
-                "stored_cookies",
-                this.storedCookies
-              );
-            }
-            for (const c of request.cookies ?? []) {
-              merged[c.name] = c.value;
-            }
-            const cookieList = Object.keys(merged).map(
-              (name) => App.createCookie({
-                name,
-                value: merged[name] ?? "",
-                domain: host || hostOf(BASE),
-                path: "/"
-              })
-            );
-            const ua = await this.requestManager.getDefaultUserAgent();
-            const defaultReferer = request.url.includes("/jumbo/manga/?") ? `${BASE}/jumbo/manga/` : `${BASE}/`;
-            request.headers = {
-              ...request.headers ?? {},
-              "user-agent": request.headers?.["user-agent"] ?? request.headers?.["User-Agent"] ?? ua,
-              referer: request.headers?.referer ?? defaultReferer
-            };
-            if (cookieList.length > 0) {
-              request.cookies = cookieList;
-            }
-            return request;
-          },
-          interceptResponse: async (response) => {
-            return response;
-          }
-        }
+        stateManager: this.stateManager,
+        refererFor: (url) => url.includes("/jumbo/manga/?") ? `${BASE}/jumbo/manga/` : `${BASE}/`
       });
-    }
-    // ---------- tiny HTML helpers (no cheerio) ----------
-    decodeEntities(input) {
-      return input.replace(
-        /&#x([0-9a-f]+);/gi,
-        (_m, h) => String.fromCharCode(parseInt(h, 16))
-      ).replace(
-        /&#(\d+);/g,
-        (_m, d) => String.fromCharCode(parseInt(d, 10))
-      ).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&nbsp;/gi, " ").replace(/\u00a0/g, " ").trim();
-    }
-    stripTags(input) {
-      return this.decodeEntities(
-        input.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")
-      );
-    }
-    getAttr(tag, name) {
-      const m = tag.match(new RegExp(name + '\\s*=\\s*"([^"]*)"', "i"));
-      return m?.[1] ?? "";
+      this.helper = new SourceHelper(BASE, this.requestManager);
     }
     slugFromHref(href) {
-      if (!href || typeof href !== "string") {
+      if (!href) {
         return "";
       }
       const clean = href.split("?")[0]?.replace(/\/$/, "") ?? "";
       const parts = clean.split("/").filter((x) => x.length > 0);
-      if (parts.length === 2 && parts[0] === "manga") {
-        return parts[1] ?? "";
-      }
-      return "";
+      return parts.length === 2 && parts[0] === "manga" ? parts[1] ?? "" : "";
     }
-    absoluteImage(src) {
-      if (!src || src.startsWith("data:")) {
-        return "";
-      }
-      let full = src;
-      if (full.startsWith("//")) {
-        full = "https:" + full;
-      } else if (!full.startsWith("http")) {
-        full = BASE + full;
-      }
-      return encodeURI(this.decodeEntities(full));
-    }
-    imageSrcFromTag(imgTag) {
-      if (!imgTag) {
-        return "";
-      }
-      const src = this.getAttr(imgTag, "data-src") || this.getAttr(imgTag, "data-lazy-src") || this.getAttr(imgTag, "data-original") || this.getAttr(imgTag, "src") || this.getAttr(imgTag, "srcset").split(" ")[0] || "";
-      if (!src || src.startsWith("data:") || src.includes("placeholder") || src.includes("loading") || src.includes(".svg")) {
-        return "";
-      }
-      return this.absoluteImage(src);
-    }
-    // ---------- time parsing ----------
     relativeTimeToSeconds(text) {
       if (!text) {
         return 0;
@@ -963,8 +1016,39 @@ var _Sources = (() => {
       }
       return seconds;
     }
+    secondsToShortAge(s) {
+      if (s < 60) {
+        return `${s} sec ago`;
+      }
+      const minutes = Math.floor(s / 60);
+      if (minutes < 60) {
+        return `${minutes} min ago`;
+      }
+      const hours = Math.floor(minutes / 60);
+      if (hours < 24) {
+        const remMin = minutes % 60;
+        return remMin > 0 ? `${hours} hr ${remMin} min ago` : `${hours} hr ago`;
+      }
+      const days = Math.floor(hours / 24);
+      if (days < 7) {
+        return `${days} d ago`;
+      }
+      const weeks = Math.floor(days / 7);
+      if (weeks < 5) {
+        const remDays = days % 7;
+        return remDays > 0 ? `${weeks} wk ${remDays} d ago` : `${weeks} wk ago`;
+      }
+      const months = Math.floor(days / 30);
+      if (months < 12) {
+        const remWeeks = Math.floor(days % 30 / 7);
+        return remWeeks > 0 ? `${months} mo ${remWeeks} wk ago` : `${months} mo ago`;
+      }
+      const years = Math.floor(days / 365);
+      const remMonths = Math.floor(days % 365 / 30);
+      return remMonths > 0 ? `${years} yr ${remMonths} mo ago` : `${years} yr ago`;
+    }
     extractChapterAge(block) {
-      const timeInner = this.stripTags(
+      const timeInner = stripTags(
         block.match(/<time\b[^>]*>([\s\S]*?)<\/time>/i)?.[1] ?? ""
       );
       if (timeInner) {
@@ -973,16 +1057,15 @@ var _Sources = (() => {
           return this.secondsToShortAge(s);
         }
       }
-      const added = this.stripTags(block).match(
-        /Added\s+((?:\d+\s*[a-z]+[\s,]*)+)/i
-      )?.[1];
+      const stripped = stripTags(block);
+      const added = stripped.match(/Added\s+((?:\d+\s*[a-z]+[\s,]*)+)/i)?.[1];
       if (added) {
         const s = this.relativeTimeToSeconds(added);
         if (s > 0) {
           return this.secondsToShortAge(s);
         }
       }
-      const bare = this.stripTags(block).match(
+      const bare = stripped.match(
         /(?:^|\s)[0-9.\-]+[-\w]*\s+((?:\d+\s*(?:second|minute|hour|day|week|month|year)s?[\s,]*)+)/i
       )?.[1];
       if (bare) {
@@ -991,7 +1074,7 @@ var _Sources = (() => {
           return this.secondsToShortAge(s);
         }
       }
-      const dtAttr = this.decodeEntities(
+      const dtAttr = decodeEntities(
         block.match(/datetime="([^"]+)"/i)?.[1] ?? ""
       );
       if (dtAttr) {
@@ -1060,98 +1143,52 @@ var _Sources = (() => {
       }
       return "";
     }
-    secondsToShortAge(s) {
-      if (s < 60) {
-        return `${s} sec ago`;
+    extractCardTitle(inner, openTag) {
+      const bold = inner.match(
+        /<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/i
+      )?.[1];
+      if (bold) {
+        return decodeEntities(stripTags(bold));
       }
-      const minutes = Math.floor(s / 60);
-      if (minutes < 60) {
-        return `${minutes} min ago`;
+      const heading = inner.match(/<h[2-6][^>]*>([\s\S]*?)<\/h[2-6]>/i)?.[1];
+      if (heading) {
+        return decodeEntities(stripTags(heading));
       }
-      const hours = Math.floor(minutes / 60);
-      if (hours < 24) {
-        const remMin = minutes % 60;
-        return remMin > 0 ? `${hours} hr ${remMin} min ago` : `${hours} hr ago`;
-      }
-      const days = Math.floor(hours / 24);
-      if (days < 7) {
-        return `${days} d ago`;
-      }
-      const weeks = Math.floor(days / 7);
-      if (weeks < 5) {
-        const remDays = days % 7;
-        return remDays > 0 ? `${weeks} wk ${remDays} d ago` : `${weeks} wk ago`;
-      }
-      const months = Math.floor(days / 30);
-      if (months < 12) {
-        const remWeeks = Math.floor(days % 30 / 7);
-        return remWeeks > 0 ? `${months} mo ${remWeeks} wk ago` : `${months} mo ago`;
-      }
-      const years = Math.floor(days / 365);
-      const remMonths = Math.floor(days % 365 / 30);
-      return remMonths > 0 ? `${years} yr ${remMonths} mo ago` : `${years} yr ago`;
+      return decodeEntities(getAttr(openTag, "title"));
     }
-    // ---------- update cards from /jumbo/manga/ ----------
     parseUpdateCards(html) {
       const results = [];
       const seen = /* @__PURE__ */ new Set();
-      const anchors = html.match(
+      for (const block of html.match(
         /<a\b[^>]*href="[^"]*\/manga\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
-      ) ?? [];
-      for (const block of anchors) {
+      ) ?? []) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
-        const href = this.getAttr(openTag, "href");
-        const slug = this.slugFromHref(href);
+        const slug = this.slugFromHref(getAttr(openTag, "href"));
         if (!slug || seen.has(slug)) {
           continue;
         }
         const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
-        const text = this.stripTags(inner);
+        const text = stripTags(inner);
         if (!/Added\s+/i.test(text)) {
           continue;
         }
         seen.add(slug);
-        let title = "";
-        const boldMatch = inner.match(
-          /<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/i
-        );
-        if (boldMatch?.[1]) {
-          title = this.stripTags(boldMatch[1]);
-        }
-        if (!title) {
-          title = this.stripTags(
-            inner.match(
-              /<h[2-6][^>]*>([\s\S]*?)<\/h[2-6]>/i
-            )?.[1] ?? ""
-          );
-        }
-        if (!title) {
-          title = this.getAttr(openTag, "title");
-        }
-        title = this.decodeEntities(title);
+        const title = this.extractCardTitle(inner, openTag);
         if (!title || title.length < 2) {
           continue;
         }
-        let num = "";
-        const chText = text.match(
-          /Chapter\s+([0-9]+(?:\.[0-9]+)?)(?:[-\s])/i
-        );
-        if (chText?.[1]) {
-          num = chText[1];
-        } else {
-          num = inner.match(
-            /chapter-([0-9]+(?:\.[0-9]+)?)/i
-          )?.[1] ?? "";
-        }
+        const num = text.match(/Chapter\s+([0-9]+(?:\.[0-9]+)?)(?:[-\s])/i)?.[1] ?? inner.match(/chapter-([0-9]+(?:\.[0-9]+)?)/i)?.[1] ?? "";
         const addedText = text.match(
           /Added\s+([\d\s,]+(?:minutes?|hours?|days?|weeks?|months?|years?)[\s\S]*)/i
         )?.[1];
         const secondsAgo = addedText ? this.relativeTimeToSeconds(addedText) : 0;
         const age = secondsAgo > 0 ? this.secondsToShortAge(secondsAgo) : "";
-        const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
-        const image = this.imageSrcFromTag(imgTag);
-        const subtitle = [num ? "Ch. " + num : "", age].filter((x) => x.length > 0).join(" \xB7 ");
+        const image = imageSrcFromTag(
+          BASE,
+          inner.match(/<img\b[^>]*>/i)?.[0] ?? ""
+        );
+        const subtitle = [num ? `Ch. ${num}` : "", age].filter((x) => x.length > 0).join(" \xB7 ");
         results.push(
           App.createPartialSourceManga({
             mangaId: slug,
@@ -1163,24 +1200,46 @@ var _Sources = (() => {
       }
       return results;
     }
-    // ---------- source methods ----------
+    parseBrowseCards(html) {
+      const results = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const block of html.match(
+        /<a\b[^>]*href="[^"]*\/manga\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? []) {
+        const openEnd = block.indexOf(">");
+        const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
+        const slug = this.slugFromHref(getAttr(openTag, "href"));
+        if (!slug || seen.has(slug)) {
+          continue;
+        }
+        seen.add(slug);
+        const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
+        const title = this.extractCardTitle(inner, openTag) || decodeEntities(stripTags(inner));
+        if (!title || title.length < 2) {
+          continue;
+        }
+        const image = imageSrcFromTag(
+          BASE,
+          inner.match(/<img\b[^>]*>/i)?.[0] ?? ""
+        );
+        results.push(
+          App.createPartialSourceManga({
+            mangaId: slug,
+            title,
+            image,
+            subtitle: ""
+          })
+        );
+      }
+      return results;
+    }
     async getMangaShareUrl(mangaId) {
       return `${BASE}/manga/${mangaId}/`;
     }
     async getMangaDetails(mangaId) {
-      const response = await this.requestManager.schedule(
-        App.createRequest({
-          url: `${BASE}/manga/${mangaId}/`,
-          method: "GET"
-        }),
-        1
-      );
-      this.checkResponseError(response);
-      const html = response.data;
-      const title = this.stripTags(
-        html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? ""
-      ) || mangaId;
-      const author = this.stripTags(
+      const html = await this.helper.fetchHtml(`${BASE}/manga/${mangaId}/`);
+      const title = stripTags(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? "") || mangaId;
+      const author = stripTags(
         html.match(/Author:\s*<a\b[^>]*>([\s\S]*?)<\/a>/i)?.[1] ?? ""
       );
       const tags = [];
@@ -1188,7 +1247,7 @@ var _Sources = (() => {
       for (const block of html.match(
         /<a\b[^>]*genre_included=[^"]*"[^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
-        const label = this.stripTags(
+        const label = stripTags(
           block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
         );
         const id = label.toLowerCase();
@@ -1197,14 +1256,14 @@ var _Sources = (() => {
           tags.push(App.createTag({ id, label }));
         }
       }
-      let desc = this.stripTags(
+      let desc = stripTags(
         html.match(
           /The Summary is\s*(?:<\/?[a-z]*[^>]*>\s*)*([\s\S]*?)<\/p>/i
         )?.[1] ?? ""
       );
       if (!desc || desc.length < 20) {
         for (const p of html.match(/<p[^>]*>[\s\S]*?<\/p>/gi) ?? []) {
-          const text = this.stripTags(p);
+          const text = stripTags(p);
           if (text.length > 80) {
             desc = text;
             break;
@@ -1212,22 +1271,17 @@ var _Sources = (() => {
         }
       }
       let image = "";
-      for (const imgTag of html.match(
-        /<img\b[^>]*imgsrv[^>]*>/gi
-      ) ?? []) {
-        const src = this.imageSrcFromTag(imgTag);
+      for (const imgTag of html.match(/<img\b[^>]*imgsrv[^>]*>/gi) ?? []) {
+        const src = imageSrcFromTag(BASE, imgTag);
         if (src) {
           image = src;
           break;
         }
       }
-      const rawStatus = this.stripTags(
+      const rawStatus = stripTags(
         html.match(/(Ongoing|Completed|Hiatus)\s*Status/i)?.[1] ?? "Ongoing"
       );
       const status = rawStatus.toLowerCase().startsWith("complet") ? "Completed" : "Ongoing";
-      const tagSections = [
-        App.createTagSection({ id: "0", label: "genres", tags })
-      ];
       return App.createSourceManga({
         id: mangaId,
         mangaInfo: App.createMangaInfo({
@@ -1236,7 +1290,7 @@ var _Sources = (() => {
           status,
           author: author || "Unknown",
           artist: "Unknown",
-          tags: tagSections,
+          tags: [App.createTagSection({ id: "0", label: "genres", tags })],
           desc: desc || "N/A"
         })
       });
@@ -1244,45 +1298,28 @@ var _Sources = (() => {
     async getChapters(mangaId) {
       let html = "";
       try {
-        const allResponse = await this.requestManager.schedule(
-          App.createRequest({
-            url: `${BASE}/manga/${mangaId}/all-chapters/`,
-            method: "GET"
-          }),
-          1
+        const allHtml = await this.helper.fetchHtml(
+          `${BASE}/manga/${mangaId}/all-chapters/`
         );
-        const allHtml = allResponse.data;
-        if (allResponse.status === 200 && allHtml.includes("chapter-")) {
+        if (allHtml.includes("chapter-")) {
           html = allHtml;
         }
       } catch {
       }
       if (!html) {
-        const response = await this.requestManager.schedule(
-          App.createRequest({
-            url: `${BASE}/manga/${mangaId}/`,
-            method: "GET"
-          }),
-          1
-        );
-        this.checkResponseError(response);
-        html = response.data;
+        html = await this.helper.fetchHtml(`${BASE}/manga/${mangaId}/`);
       }
       const chapters = [];
-      let sortingIndex = 0;
       const seenIds = /* @__PURE__ */ new Set();
-      const anchors = html.match(
+      let sortingIndex = 0;
+      for (const block of html.match(
         /<a\b[^>]*\/reader\/en\/[^"]*chapter-[0-9][^"]*"[^>]*>[\s\S]*?<\/a>/gi
-      ) ?? [];
-      for (const block of anchors) {
+      ) ?? []) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
-        const href = this.getAttr(openTag, "href");
-        if (!href) {
-          continue;
-        }
+        const href = getAttr(openTag, "href");
         const num = href.match(/chapter-([0-9]+(?:\.[0-9]+)?)/i)?.[1] ?? "";
-        if (!num) {
+        if (!href || !num) {
           continue;
         }
         const id = href.split("?")[0].replace(/\/$/, "");
@@ -1305,24 +1342,22 @@ var _Sources = (() => {
       if (chapters.length === 0) {
         throw new Error(`Couldn't find any chapters for: ${mangaId}`);
       }
-      return chapters.map((chapter) => {
-        chapter.sortingIndex += chapters.length;
-        return App.createChapter(chapter);
+      return chapters.map((c) => {
+        c.sortingIndex += chapters.length;
+        return App.createChapter(c);
       }).reverse();
     }
     async getChapterDetails(mangaId, chapterId) {
       const url = chapterId.startsWith("http") ? chapterId : `${BASE}${chapterId}/`;
-      const response = await this.requestManager.schedule(
-        App.createRequest({ url, method: "GET" }),
-        1
-      );
-      this.checkResponseError(response);
-      const html = response.data;
+      const html = await this.helper.fetchHtml(url);
       const pages = [];
       for (const imgTag of html.match(/<img\b[^>]*>/gi) ?? []) {
-        const src = this.getAttr(imgTag, "data-src") || this.getAttr(imgTag, "src");
+        const src = getAttr(imgTag, "data-src") || getAttr(imgTag, "src");
         if (src && (src.includes("imgsrv") || src.includes("fastcdn")) && !src.includes("placeholder") && !src.includes("loading") && !src.includes(".svg")) {
-          pages.push(this.absoluteImage(src));
+          const abs = imageSrcFromTag(BASE, `<img src="${src}">`);
+          if (abs) {
+            pages.push(abs);
+          }
         }
       }
       if (pages.length === 0) {
@@ -1333,21 +1368,13 @@ var _Sources = (() => {
       return App.createChapterDetails({ id: chapterId, mangaId, pages });
     }
     async getSearchTags() {
-      const response = await this.requestManager.schedule(
-        App.createRequest({
-          url: `${BASE}/browse-comics/`,
-          method: "GET"
-        }),
-        1
-      );
-      this.checkResponseError(response);
-      const html = response.data;
+      const html = await this.helper.fetchHtml(`${BASE}/browse-comics/`);
       const tags = [];
       const seen = /* @__PURE__ */ new Set();
       for (const block of html.match(
         /<a\b[^>]*genre_included=[^"]*"[^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
-        const label = this.stripTags(
+        const label = stripTags(
           block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
         );
         const id = label.toLowerCase();
@@ -1358,72 +1385,27 @@ var _Sources = (() => {
       }
       return [App.createTagSection({ id: "0", label: "genres", tags })];
     }
-    async getSearchResults(query) {
-      const search = encodeURIComponent(query?.title ?? "");
-      const response = await this.requestManager.schedule(
-        App.createRequest({
-          url: `${BASE}/browse-comics/?query=${search}`,
-          method: "GET"
-        }),
-        1
-      );
-      this.checkResponseError(response);
-      const html = response.data;
-      const items = this.parseBrowseCards(html);
-      return App.createPagedResults({ results: items });
-    }
-    parseBrowseCards(html) {
-      const results = [];
-      const seen = /* @__PURE__ */ new Set();
-      const anchors = html.match(
-        /<a\b[^>]*href="[^"]*\/manga\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
-      ) ?? [];
-      for (const block of anchors) {
-        const openEnd = block.indexOf(">");
-        const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
-        const href = this.getAttr(openTag, "href");
-        const slug = this.slugFromHref(href);
-        if (!slug || seen.has(slug)) {
-          continue;
-        }
-        seen.add(slug);
-        const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
-        let title = "";
-        const boldMatch = inner.match(
-          /<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/i
-        );
-        if (boldMatch?.[1]) {
-          title = this.stripTags(boldMatch[1]);
-        }
-        if (!title) {
-          title = this.stripTags(
-            inner.match(
-              /<h[2-6][^>]*>([\s\S]*?)<\/h[2-6]>/i
-            )?.[1] ?? ""
-          );
-        }
-        if (!title) {
-          title = this.getAttr(openTag, "title");
-        }
-        if (!title) {
-          title = this.stripTags(inner);
-        }
-        title = this.decodeEntities(title);
-        const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
-        const image = this.imageSrcFromTag(imgTag);
-        if (!title || title.length < 2) {
-          continue;
-        }
-        results.push(
-          App.createPartialSourceManga({
-            mangaId: slug,
-            title,
-            image,
-            subtitle: ""
-          })
-        );
+    async getSearchResults(query, metadata) {
+      const page = metadata?.page ?? 1;
+      const search = encodeURIComponent((query?.title ?? "").trim());
+      const genres = (query?.includedTags ?? []).map((t) => encodeURIComponent(t.label || t.id)).join(",");
+      const params = [];
+      if (search) {
+        params.push(`query=${search}`);
       }
-      return results;
+      if (genres) {
+        params.push(`genre_included=${genres}`);
+      }
+      if (page > 1) {
+        params.push(`results=${page}`);
+      }
+      const qs = params.length > 0 ? `?${params.join("&")}` : "";
+      const html = await this.helper.fetchHtml(`${BASE}/browse-comics/${qs}`);
+      const items = this.parseBrowseCards(html);
+      return App.createPagedResults({
+        results: items,
+        metadata: items.length > 0 && page < 10 ? { page: page + 1 } : void 0
+      });
     }
     async getHomePageSections(sectionCallback) {
       const section = App.createHomeSection({
@@ -1433,80 +1415,31 @@ var _Sources = (() => {
         type: "singleRowNormal"
       });
       sectionCallback(section);
-      const response = await this.requestManager.schedule(
-        App.createRequest({
-          url: `${BASE}/jumbo/manga/`,
-          method: "GET"
-        }),
-        1
-      );
-      this.checkResponseError(response);
-      section.items = this.parseUpdateCards(response.data);
+      const html = await this.helper.fetchHtml(`${BASE}/jumbo/manga/`);
+      section.items = this.parseUpdateCards(html);
       sectionCallback(section);
     }
     async getViewMoreItems(homepageSectionId, metadata) {
       if (homepageSectionId !== "latest_updates") {
-        throw new Error(
-          `Invalid homepageSectionId: ${homepageSectionId}`
-        );
+        throw new Error(`Invalid homepageSectionId: ${homepageSectionId}`);
       }
       const page = metadata?.page ?? 1;
       const url = page === 1 ? `${BASE}/jumbo/manga/` : `${BASE}/jumbo/manga/?results=${page}&filter=All`;
-      const response = await this.requestManager.schedule(
-        App.createRequest({ url, method: "GET" }),
-        1
-      );
-      this.checkResponseError(response);
-      const items = this.parseUpdateCards(response.data);
-      const nextMetadata = items.length > 0 && page < 10 ? { page: page + 1 } : void 0;
+      const html = await this.helper.fetchHtml(url);
+      const items = this.parseUpdateCards(html);
       return App.createPagedResults({
         results: items,
-        metadata: nextMetadata
+        metadata: items.length > 0 && page < 10 ? { page: page + 1 } : void 0
       });
     }
     async getCloudflareBypassRequestAsync() {
-      const ua = await this.requestManager.getDefaultUserAgent();
-      if (this.pendingChallenge) {
-        const req = App.createRequest({
-          url: this.pendingChallenge.url,
-          method: "GET",
-          headers: {
-            "user-agent": ua,
-            referer: `${BASE}/jumbo/manga/`
-          }
-        });
-        this.pendingChallenge = void 0;
-        return req;
-      }
-      return App.createRequest({
-        url: `${BASE}/jumbo/manga/`,
-        method: "GET",
-        headers: {
-          "user-agent": ua,
-          referer: `${BASE}/`
-        }
-      });
+      return this.helper.getBypassRequest(
+        `${BASE}/jumbo/manga/`,
+        `${BASE}/jumbo/manga/`
+      );
     }
     async getCloudflareBypassRequest() {
       return this.getCloudflareBypassRequestAsync();
-    }
-    checkResponseError(response) {
-      const body = typeof response.data === "string" ? response.data : "";
-      if (isCloudflareChallenge(response.status, response.headers, body)) {
-        this.pendingChallenge = App.createRequest({
-          url: response.request?.url || `${BASE}/jumbo/manga/`,
-          method: "GET"
-        });
-        throw new CloudflareError(this.pendingChallenge);
-      }
-      if (response.status === 404) {
-        throw new Error(`Page not found: ${response.request.url}`);
-      }
-      if (response.status >= 400) {
-        throw new Error(
-          `HTTP ${response.status} on ${response.request?.url ?? "request"}`
-        );
-      }
     }
   };
   return __toCommonJS(Mgeko_exports);

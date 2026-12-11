@@ -1205,33 +1205,34 @@ var _Sources = (() => {
       });
     }
     async getHomePageSections(sectionCallback) {
-      const hotSection = App.createHomeSection({
-        id: "hot_manga",
-        title: "Hot Manga",
-        containsMoreItems: false,
-        type: "singleRowLarge"
-      });
       const latestSection = App.createHomeSection({
         id: "latest_updates",
         title: "Latest Manga Updates",
         containsMoreItems: true,
         type: "singleRowNormal"
       });
-      sectionCallback(hotSection);
       sectionCallback(latestSection);
       const html = await this.helper.fetchHtml(`${BASE}/`);
       const latestIdx = html.toUpperCase().indexOf("LATEST MANGA UPDATES");
       if (latestIdx > 0) {
-        hotSection.items = this.parseCards(html.slice(0, latestIdx)).slice(
+        const hotItems = this.parseCards(html.slice(0, latestIdx)).slice(
           0,
           15
         );
+        if (hotItems.length > 0) {
+          sectionCallback(
+            App.createHomeSection({
+              id: "hot_manga",
+              title: "Hot Manga",
+              containsMoreItems: false,
+              type: "singleRowLarge",
+              items: hotItems
+            })
+          );
+        }
         latestSection.items = this.parseCards(html.slice(latestIdx));
       } else {
         latestSection.items = this.parseCards(html);
-      }
-      if (hotSection.items.length > 0) {
-        sectionCallback(hotSection);
       }
       sectionCallback(latestSection);
     }

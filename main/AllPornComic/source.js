@@ -985,12 +985,13 @@ var _Sources = (() => {
       ) ?? []) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
-        const slug = getAttr(openTag, "href").split("?")[0]?.replace(/\/$/, "").split("/").pop() ?? "";
+        const href = getAttr(openTag, "href");
+        const pathMatch = href.match(/\/((?:[^/]*-genre|genre)\/[^/?#]+)/i);
+        const id = pathMatch?.[1]?.replace(/\/$/, "") ?? "";
         const label = stripTags(
           block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
         );
-        const id = slug || label.toLowerCase();
-        if (label && label.length > 1 && label.length < 25 && !seen.has(id) && label.toLowerCase() !== "all genres" && label.toLowerCase() !== "genres") {
+        if (id && label && label.length > 1 && label.length < 25 && !seen.has(id) && label.toLowerCase() !== "all genres" && label.toLowerCase() !== "genres") {
           seen.add(id);
           tags.push(App.createTag({ id, label }));
         }
@@ -1221,7 +1222,7 @@ var _Sources = (() => {
       const page = metadata?.page ?? 1;
       const search = encodeURIComponent((query?.title ?? "").trim());
       const firstTag = query?.includedTags?.[0]?.id;
-      const url = firstTag ? page === 1 ? `${BASE}/porncomic-genre/${encodeURIComponent(firstTag)}/` : `${BASE}/porncomic-genre/${encodeURIComponent(firstTag)}/page/${page}/` : page === 1 ? `${BASE}${PATH}/?s=${search}` : `${BASE}${PATH}/page/${page}/?s=${search}`;
+      const url = firstTag ? page === 1 ? `${BASE}/${firstTag.replace(/^\/|\/$/g, "")}/` : `${BASE}/${firstTag.replace(/^\/|\/$/g, "")}/page/${page}/` : page === 1 ? `${BASE}${PATH}/?s=${search}` : `${BASE}${PATH}/page/${page}/?s=${search}`;
       const html = await this.helper.fetchHtml(url);
       let items = this.parseCards(html);
       if (firstTag && query?.title) {

@@ -919,8 +919,10 @@ var _Sources = (() => {
     );
   }
   function getAttr(tag, name) {
-    const m = tag.match(new RegExp(name + '\\s*=\\s*"([^"]*)"', "i"));
-    return m?.[1] ?? "";
+    const m = tag.match(
+      new RegExp(name + `\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i")
+    );
+    return m?.[1] ?? m?.[2] ?? "";
   }
   function absoluteImage(baseUrl, src) {
     if (!src || src.startsWith("data:")) {

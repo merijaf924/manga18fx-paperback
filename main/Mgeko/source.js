@@ -919,8 +919,10 @@ var _Sources = (() => {
     );
   }
   function getAttr(tag, name) {
-    const m = tag.match(new RegExp(name + '\\s*=\\s*"([^"]*)"', "i"));
-    return m?.[1] ?? "";
+    const m = tag.match(
+      new RegExp(name + `\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i")
+    );
+    return m?.[1] ?? m?.[2] ?? "";
   }
   function absoluteImage(baseUrl, src) {
     if (!src || src.startsWith("data:")) {
@@ -948,7 +950,7 @@ var _Sources = (() => {
   // src/Mgeko/Mgeko.ts
   var BASE = "https://www.mgeko.cc";
   var MgekoInfo = {
-    version: "1.2.3",
+    version: "1.2.4",
     name: "Mgeko",
     description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
@@ -1156,11 +1158,28 @@ var _Sources = (() => {
       }
       return decodeEntities(getAttr(openTag, "title"));
     }
+    parseGenreTags(html) {
+      const tags = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const block of html.match(
+        /<a\b[^>]*(?:genre_included|tags_include)=[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? []) {
+        const label = stripTags(
+          block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
+        );
+        const id = label.toLowerCase();
+        if (label && label.length > 1 && !seen.has(id)) {
+          seen.add(id);
+          tags.push(App.createTag({ id, label }));
+        }
+      }
+      return tags;
+    }
     parseUpdateCards(html) {
       const results = [];
       const seen = /* @__PURE__ */ new Set();
       for (const block of html.match(
-        /<a\b[^>]*href="[^"]*\/manga\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*href=["'][^"']*\/manga\/[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
@@ -1204,7 +1223,7 @@ var _Sources = (() => {
       const results = [];
       const seen = /* @__PURE__ */ new Set();
       for (const block of html.match(
-        /<a\b[^>]*href="[^"]*\/manga\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*href=["'][^"']*\/manga\/[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
@@ -1242,20 +1261,6 @@ var _Sources = (() => {
       const author = stripTags(
         html.match(/Author:\s*<a\b[^>]*>([\s\S]*?)<\/a>/i)?.[1] ?? ""
       );
-      const tags = [];
-      const seenGenres = /* @__PURE__ */ new Set();
-      for (const block of html.match(
-        /<a\b[^>]*genre_included=[^"]*"[^>]*>[\s\S]*?<\/a>/gi
-      ) ?? []) {
-        const label = stripTags(
-          block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
-        );
-        const id = label.toLowerCase();
-        if (label && !seenGenres.has(id)) {
-          seenGenres.add(id);
-          tags.push(App.createTag({ id, label }));
-        }
-      }
       let desc = stripTags(
         html.match(
           /The Summary is\s*(?:<\/?[a-z]*[^>]*>\s*)*([\s\S]*?)<\/p>/i
@@ -1290,7 +1295,13 @@ var _Sources = (() => {
           status,
           author: author || "Unknown",
           artist: "Unknown",
-          tags: [App.createTagSection({ id: "0", label: "genres", tags })],
+          tags: [
+            App.createTagSection({
+              id: "0",
+              label: "genres",
+              tags: this.parseGenreTags(html)
+            })
+          ],
           desc: desc || "N/A"
         })
       });
@@ -1313,7 +1324,7 @@ var _Sources = (() => {
       const seenIds = /* @__PURE__ */ new Set();
       let sortingIndex = 0;
       for (const block of html.match(
-        /<a\b[^>]*\/reader\/en\/[^"]*chapter-[0-9][^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*\/reader\/en\/[^"']*chapter-[0-9][^"']*["'][^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
@@ -1368,20 +1379,11 @@ var _Sources = (() => {
       return App.createChapterDetails({ id: chapterId, mangaId, pages });
     }
     async getSearchTags() {
-      const html = await this.helper.fetchHtml(`${BASE}/browse-comics/`);
-      const tags = [];
-      const seen = /* @__PURE__ */ new Set();
-      for (const block of html.match(
-        /<a\b[^>]*genre_included=[^"]*"[^>]*>[\s\S]*?<\/a>/gi
-      ) ?? []) {
-        const label = stripTags(
-          block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
-        );
-        const id = label.toLowerCase();
-        if (label && label.length > 1 && !seen.has(id)) {
-          seen.add(id);
-          tags.push(App.createTag({ id, label }));
-        }
+      let html = await this.helper.fetchHtml(`${BASE}/browse-comics/`);
+      let tags = this.parseGenreTags(html);
+      if (tags.length === 0) {
+        html = await this.helper.fetchHtml(`${BASE}/jumbo/manga/`);
+        tags = this.parseGenreTags(html);
       }
       return [App.createTagSection({ id: "0", label: "genres", tags })];
     }

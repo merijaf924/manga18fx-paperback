@@ -919,8 +919,10 @@ var _Sources = (() => {
     );
   }
   function getAttr(tag, name) {
-    const m = tag.match(new RegExp(name + '\\s*=\\s*"([^"]*)"', "i"));
-    return m?.[1] ?? "";
+    const m = tag.match(
+      new RegExp(name + `\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i")
+    );
+    return m?.[1] ?? m?.[2] ?? "";
   }
   function absoluteImage(baseUrl, src) {
     if (!src || src.startsWith("data:")) {
@@ -949,7 +951,7 @@ var _Sources = (() => {
   var BASE = "https://allporncomic.com";
   var PATH = "/porncomic";
   var AllPornComicInfo = {
-    version: "1.1.0",
+    version: "1.1.1",
     name: "AllPornComic",
     description: "Extension that pulls comics from allporncomic.com.",
     author: "YourName",
@@ -981,12 +983,14 @@ var _Sources = (() => {
       const tags = [];
       const seen = /* @__PURE__ */ new Set();
       for (const block of html.match(
-        /<a\b[^>]*href="[^"]*(?:-genre|\/genre\/)[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*href=["'][^"']*(?:-genre|\/genres?\/)[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
         const href = getAttr(openTag, "href");
-        const pathMatch = href.match(/\/((?:[^/]*-genre|genre)\/[^/?#]+)/i);
+        const pathMatch = href.match(
+          /\/((?:[^/]*-genre|genres?)\/[^/?#]+)/i
+        );
         const id = pathMatch?.[1]?.replace(/\/$/, "") ?? "";
         const label = stripTags(
           block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
@@ -1004,7 +1008,7 @@ var _Sources = (() => {
       const order = [];
       const seenOrder = /* @__PURE__ */ new Set();
       for (const block of html.match(
-        /<a\b[^>]*href="[^"]*\/porncomic\/[^"]+"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*href=["'][^"']*\/porncomic\/[^"']+["'][^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
@@ -1120,7 +1124,7 @@ var _Sources = (() => {
       const seenIds = /* @__PURE__ */ new Set();
       let sortingIndex = 0;
       for (const block of html.match(
-        /<a\b[^>]*href="[^"]*\/porncomic\/[^"]+\/[^"]+"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*href=["'][^"']*\/porncomic\/[^"']+\/[^"']+["'][^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
@@ -1209,12 +1213,17 @@ var _Sources = (() => {
       return App.createChapterDetails({ id: chapterId, mangaId, pages });
     }
     async getSearchTags() {
-      const html = await this.helper.fetchHtml(`${BASE}${PATH}/`);
+      let html = await this.helper.fetchHtml(`${BASE}${PATH}/`);
+      let tags = this.parseGenreTags(html);
+      if (tags.length === 0) {
+        html = await this.helper.fetchHtml(`${BASE}/`);
+        tags = this.parseGenreTags(html);
+      }
       return [
         App.createTagSection({
           id: "0",
           label: "genres",
-          tags: this.parseGenreTags(html)
+          tags
         })
       ];
     }

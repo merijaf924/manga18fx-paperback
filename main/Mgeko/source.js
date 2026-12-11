@@ -762,6 +762,46 @@ var _Sources = (() => {
 
   // src/Mgeko/Mgeko.ts
   var BASE = "https://www.mgeko.cc";
+  var CF_BODY_RE = /Just a moment|cf-chl-|_cf_chl_opt|cf_chl_prog|g-recaptcha|challenge-platform/i;
+  function headerValue(headers, name) {
+    if (!headers) {
+      return "";
+    }
+    const target = name.toLowerCase();
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === target) {
+        const val = headers[key];
+        if (Array.isArray(val)) {
+          return String(val[0] ?? "");
+        }
+        return val !== void 0 && val !== null ? String(val) : "";
+      }
+    }
+    return "";
+  }
+  function isCloudflareChallenge(status, headers, body) {
+    if (headerValue(headers, "cf-mitigated").toLowerCase() === "challenge") {
+      return true;
+    }
+    if (status === 403 || status === 503) {
+      if (CF_BODY_RE.test(body)) {
+        return true;
+      }
+      if (headerValue(headers, "server").toLowerCase().includes("cloudflare")) {
+        return true;
+      }
+    }
+    return false;
+  }
+  var CloudflareError = class extends Error {
+    constructor(request) {
+      super(
+        "CLOUDFLARE BYPASS REQUIRED:\nPress the cloud icon on this source to complete the check, then try again."
+      );
+      this.name = "CloudflareError";
+      this.request = request;
+    }
+  };
   var MgekoInfo = {
     version: "1.2.1",
     name: "Mgeko",
@@ -1373,15 +1413,15 @@ var _Sources = (() => {
       });
     }
     async getCloudflareBypassRequestAsync() {
-      this.requestManager?.cookieStore?.getAllCookies().forEach((x) => {
-        this.requestManager?.cookieStore?.removeCookie(x);
-      });
+      if (this.pendingChallenge) {
+        const req = this.pendingChallenge;
+        this.pendingChallenge = void 0;
+        return req;
+      }
       return App.createRequest({
         url: `${BASE}/jumbo/manga/`,
         method: "GET",
         headers: {
-          referer: `${BASE}/`,
-          origin: BASE,
           "user-agent": await this.requestManager.getDefaultUserAgent()
         }
       });
@@ -1390,14 +1430,25 @@ var _Sources = (() => {
       return this.getCloudflareBypassRequestAsync();
     }
     checkResponseError(response) {
+      const body = typeof response.data === "string" ? response.data : "";
+      if (isCloudflareChallenge(response.status, response.headers, body)) {
+        this.pendingChallenge = App.createRequest({
+          url: response.request?.url || `${BASE}/jumbo/manga/`,
+          method: "GET"
+        });
+        throw new CloudflareError(this.pendingChallenge);
+      }
       if (response.status === 403 || response.status === 503) {
-        throw new Error(
-          "CLOUDFLARE BYPASS REQUIRED:\nPress the cloud icon on this source to complete the check, then try again."
-        );
+        this.pendingChallenge = App.createRequest({
+          url: response.request?.url || `${BASE}/jumbo/manga/`,
+          method: "GET"
+        });
+        throw new CloudflareError(this.pendingChallenge);
       }
       if (response.status === 404) {
         throw new Error(`Page not found: ${response.request.url}`);
       }
+      this.pendingChallenge = void 0;
     }
   };
   return __toCommonJS(Mgeko_exports);

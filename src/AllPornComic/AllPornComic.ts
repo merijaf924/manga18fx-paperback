@@ -33,7 +33,7 @@ interface PageMetadata {
 }
 
 export const AllPornComicInfo: SourceInfo = {
-    version: '1.1.0',
+    version: '1.1.1',
     name: 'AllPornComic',
     description: 'Extension that pulls comics from allporncomic.com.',
     author: 'YourName',
@@ -74,13 +74,15 @@ export class AllPornComic implements CloudflareBypassRequestProviding {
         const tags: Tag[] = []
         const seen = new Set<string>()
         for (const block of html.match(
-            /<a\b[^>]*href="[^"]*(?:-genre|\/genre\/)[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+            /<a\b[^>]*href=["'][^"']*(?:-genre|\/genres?\/)[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
         ) ?? []) {
             const openEnd = block.indexOf('>')
             const openTag =
                 openEnd >= 0 ? block.slice(0, openEnd + 1) : block
             const href = getAttr(openTag, 'href')
-            const pathMatch = href.match(/\/((?:[^/]*-genre|genre)\/[^/?#]+)/i)
+            const pathMatch = href.match(
+                /\/((?:[^/]*-genre|genres?)\/[^/?#]+)/i
+            )
             const id = pathMatch?.[1]?.replace(/\/$/, '') ?? ''
             const label = stripTags(
                 block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
@@ -108,7 +110,7 @@ export class AllPornComic implements CloudflareBypassRequestProviding {
         const seenOrder = new Set<string>()
 
         for (const block of html.match(
-            /<a\b[^>]*href="[^"]*\/porncomic\/[^"]+"[^>]*>[\s\S]*?<\/a>/gi
+            /<a\b[^>]*href=["'][^"']*\/porncomic\/[^"']+["'][^>]*>[\s\S]*?<\/a>/gi
         ) ?? []) {
             const openEnd = block.indexOf('>')
             const openTag =
@@ -249,7 +251,7 @@ export class AllPornComic implements CloudflareBypassRequestProviding {
         let sortingIndex = 0
 
         for (const block of html.match(
-            /<a\b[^>]*href="[^"]*\/porncomic\/[^"]+\/[^"]+"[^>]*>[\s\S]*?<\/a>/gi
+            /<a\b[^>]*href=["'][^"']*\/porncomic\/[^"']+\/[^"']+["'][^>]*>[\s\S]*?<\/a>/gi
         ) ?? []) {
             const openEnd = block.indexOf('>')
             const openTag =
@@ -381,12 +383,17 @@ export class AllPornComic implements CloudflareBypassRequestProviding {
     }
 
     async getSearchTags(): Promise<TagSection[]> {
-        const html = await this.helper.fetchHtml(`${BASE}${PATH}/`)
+        let html = await this.helper.fetchHtml(`${BASE}${PATH}/`)
+        let tags = this.parseGenreTags(html)
+        if (tags.length === 0) {
+            html = await this.helper.fetchHtml(`${BASE}/`)
+            tags = this.parseGenreTags(html)
+        }
         return [
             App.createTagSection({
                 id: '0',
                 label: 'genres',
-                tags: this.parseGenreTags(html)
+                tags
             })
         ]
     }

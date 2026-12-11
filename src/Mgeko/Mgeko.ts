@@ -32,7 +32,7 @@ interface PageMetadata {
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.2.3',
+    version: '1.2.4',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -253,12 +253,30 @@ export class Mgeko implements CloudflareBypassRequestProviding {
         return decodeEntities(getAttr(openTag, 'title'))
     }
 
+    private parseGenreTags(html: string): Tag[] {
+        const tags: Tag[] = []
+        const seen = new Set<string>()
+        for (const block of html.match(
+            /<a\b[^>]*(?:genre_included|tags_include)=[^>]*>[\s\S]*?<\/a>/gi
+        ) ?? []) {
+            const label = stripTags(
+                block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
+            )
+            const id = label.toLowerCase()
+            if (label && label.length > 1 && !seen.has(id)) {
+                seen.add(id)
+                tags.push(App.createTag({ id, label }))
+            }
+        }
+        return tags
+    }
+
     private parseUpdateCards(html: string): PartialSourceManga[] {
         const results: PartialSourceManga[] = []
         const seen = new Set<string>()
 
         for (const block of html.match(
-            /<a\b[^>]*href="[^"]*\/manga\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+            /<a\b[^>]*href=["'][^"']*\/manga\/[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
         ) ?? []) {
             const openEnd = block.indexOf('>')
             const openTag =
@@ -318,7 +336,7 @@ export class Mgeko implements CloudflareBypassRequestProviding {
         const seen = new Set<string>()
 
         for (const block of html.match(
-            /<a\b[^>]*href="[^"]*\/manga\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+            /<a\b[^>]*href=["'][^"']*\/manga\/[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
         ) ?? []) {
             const openEnd = block.indexOf('>')
             const openTag =
@@ -369,21 +387,6 @@ export class Mgeko implements CloudflareBypassRequestProviding {
             html.match(/Author:\s*<a\b[^>]*>([\s\S]*?)<\/a>/i)?.[1] ?? ''
         )
 
-        const tags: Tag[] = []
-        const seenGenres = new Set<string>()
-        for (const block of html.match(
-            /<a\b[^>]*genre_included=[^"]*"[^>]*>[\s\S]*?<\/a>/gi
-        ) ?? []) {
-            const label = stripTags(
-                block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
-            )
-            const id = label.toLowerCase()
-            if (label && !seenGenres.has(id)) {
-                seenGenres.add(id)
-                tags.push(App.createTag({ id, label }))
-            }
-        }
-
         let desc = stripTags(
             html.match(
                 /The Summary is\s*(?:<\/?[a-z]*[^>]*>\s*)*([\s\S]*?)<\/p>/i
@@ -423,7 +426,13 @@ export class Mgeko implements CloudflareBypassRequestProviding {
                 status,
                 author: author || 'Unknown',
                 artist: 'Unknown',
-                tags: [App.createTagSection({ id: '0', label: 'genres', tags })],
+                tags: [
+                    App.createTagSection({
+                        id: '0',
+                        label: 'genres',
+                        tags: this.parseGenreTags(html)
+                    })
+                ],
                 desc: desc || 'N/A'
             })
         })
@@ -451,7 +460,7 @@ export class Mgeko implements CloudflareBypassRequestProviding {
         let sortingIndex = 0
 
         for (const block of html.match(
-            /<a\b[^>]*\/reader\/en\/[^"]*chapter-[0-9][^"]*"[^>]*>[\s\S]*?<\/a>/gi
+            /<a\b[^>]*\/reader\/en\/[^"']*chapter-[0-9][^"']*["'][^>]*>[\s\S]*?<\/a>/gi
         ) ?? []) {
             const openEnd = block.indexOf('>')
             const openTag =
@@ -527,21 +536,11 @@ export class Mgeko implements CloudflareBypassRequestProviding {
     }
 
     async getSearchTags(): Promise<TagSection[]> {
-        const html = await this.helper.fetchHtml(`${BASE}/browse-comics/`)
-        const tags: Tag[] = []
-        const seen = new Set<string>()
-
-        for (const block of html.match(
-            /<a\b[^>]*genre_included=[^"]*"[^>]*>[\s\S]*?<\/a>/gi
-        ) ?? []) {
-            const label = stripTags(
-                block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
-            )
-            const id = label.toLowerCase()
-            if (label && label.length > 1 && !seen.has(id)) {
-                seen.add(id)
-                tags.push(App.createTag({ id, label }))
-            }
+        let html = await this.helper.fetchHtml(`${BASE}/browse-comics/`)
+        let tags = this.parseGenreTags(html)
+        if (tags.length === 0) {
+            html = await this.helper.fetchHtml(`${BASE}/jumbo/manga/`)
+            tags = this.parseGenreTags(html)
         }
         return [App.createTagSection({ id: '0', label: 'genres', tags })]
     }

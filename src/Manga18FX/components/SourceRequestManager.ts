@@ -264,8 +264,10 @@ export function stripTags(input: string): string {
 }
 
 export function getAttr(tag: string, name: string): string {
-    const m = tag.match(new RegExp(name + '\\s*=\\s*"([^"]*)"', 'i'))
-    return m?.[1] ?? ''
+    const m = tag.match(
+        new RegExp(name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')', 'i')
+    )
+    return m?.[1] ?? m?.[2] ?? ''
 }
 
 export function absoluteImage(baseUrl: string, src: string): string {

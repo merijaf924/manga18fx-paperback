@@ -853,9 +853,12 @@ var _Sources = (() => {
                 path: "/"
               })
             );
+            const ua = await this.requestManager.getDefaultUserAgent();
+            const defaultReferer = request.url.includes("/jumbo/manga/?") ? `${BASE}/jumbo/manga/` : `${BASE}/`;
             request.headers = {
               ...request.headers ?? {},
-              referer: request.headers?.referer ?? `${BASE}/`
+              "user-agent": request.headers?.["user-agent"] ?? request.headers?.["User-Agent"] ?? ua,
+              referer: request.headers?.referer ?? defaultReferer
             };
             if (cookieList.length > 0) {
               request.cookies = cookieList;
@@ -1468,7 +1471,8 @@ var _Sources = (() => {
           url: this.pendingChallenge.url,
           method: "GET",
           headers: {
-            "user-agent": ua
+            "user-agent": ua,
+            referer: `${BASE}/jumbo/manga/`
           }
         });
         this.pendingChallenge = void 0;
@@ -1478,7 +1482,8 @@ var _Sources = (() => {
         url: `${BASE}/jumbo/manga/`,
         method: "GET",
         headers: {
-          "user-agent": ua
+          "user-agent": ua,
+          referer: `${BASE}/`
         }
       });
     }
@@ -1502,7 +1507,6 @@ var _Sources = (() => {
           `HTTP ${response.status} on ${response.request?.url ?? "request"}`
         );
       }
-      this.pendingChallenge = void 0;
     }
   };
   return __toCommonJS(Mgeko_exports);

@@ -179,9 +179,17 @@ export class Mgeko implements CloudflareBypassRequestProviding {
                     })
                 )
 
+                const ua = await this.requestManager.getDefaultUserAgent()
+                const defaultReferer = request.url.includes('/jumbo/manga/?')
+                    ? `${BASE}/jumbo/manga/`
+                    : `${BASE}/`
                 request.headers = {
                     ...(request.headers ?? {}),
-                    referer: request.headers?.referer ?? `${BASE}/`
+                    'user-agent':
+                        request.headers?.['user-agent'] ??
+                        request.headers?.['User-Agent'] ??
+                        ua,
+                    referer: request.headers?.referer ?? defaultReferer
                 }
                 if (cookieList.length > 0) {
                     request.cookies = cookieList
@@ -927,7 +935,8 @@ export class Mgeko implements CloudflareBypassRequestProviding {
                 url: this.pendingChallenge.url,
                 method: 'GET',
                 headers: {
-                    'user-agent': ua
+                    'user-agent': ua,
+                    referer: `${BASE}/jumbo/manga/`
                 }
             })
             this.pendingChallenge = undefined
@@ -938,7 +947,8 @@ export class Mgeko implements CloudflareBypassRequestProviding {
             url: `${BASE}/jumbo/manga/`,
             method: 'GET',
             headers: {
-                'user-agent': ua
+                'user-agent': ua,
+                referer: `${BASE}/`
             }
         })
     }
@@ -964,6 +974,5 @@ export class Mgeko implements CloudflareBypassRequestProviding {
                 `HTTP ${response.status} on ${response.request?.url ?? 'request'}`
             )
         }
-        this.pendingChallenge = undefined
     }
 }

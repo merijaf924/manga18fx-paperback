@@ -977,7 +977,7 @@ var _Sources = (() => {
     ["30", "Wuxia"]
   ];
   var ComixInfo = {
-    version: "1.0.1",
+    version: "1.0.2",
     name: "Comix",
     description: "Extension that pulls manga and webtoons from comix.st.",
     author: "YourName",
@@ -1014,6 +1014,20 @@ var _Sources = (() => {
         decodeEntities(BASE + (src.startsWith("/") ? src : "/" + src))
       );
     }
+    posterFromApi(m) {
+      if (typeof m.poster === "string") {
+        return this.absCover(m.poster);
+      }
+      if (m.poster && typeof m.poster === "object") {
+        return this.absCover(
+          m.poster.large ?? m.poster.medium ?? m.poster.small ?? ""
+        );
+      }
+      if (m.cover) {
+        return this.absCover(m.cover);
+      }
+      return "";
+    }
     parseHomeCards(html) {
       const results = [];
       const seen = /* @__PURE__ */ new Set();
@@ -1030,7 +1044,9 @@ var _Sources = (() => {
         }
         seen.add(mangaId);
         const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
-        const titleTag = inner.match(/<div\b[^>]*class=["'][^"']*card__title[^"']*["'][^>]*>/i)?.[0] ?? "";
+        const titleTag = inner.match(
+          /<div\b[^>]*class=["'][^"']*card__title[^"']*["'][^>]*>/i
+        )?.[0] ?? "";
         const titleText = stripTags(
           inner.match(
             /class=["'][^"']*card__title[^"']*["'][^>]*>([\s\S]*?)<\/div>/i
@@ -1121,20 +1137,12 @@ var _Sources = (() => {
         if (!mangaId || !title) {
           continue;
         }
-        let posterUrl = "";
-        if (typeof m.poster === "string") {
-          posterUrl = m.poster;
-        } else if (m.poster && typeof m.poster === "object") {
-          posterUrl = m.poster.medium ?? m.poster.large ?? m.poster.small ?? "";
-        } else if (m.cover) {
-          posterUrl = m.cover;
-        }
         const ch = m.latest_chapter ? `Ch. ${m.latest_chapter}` : "";
         items.push(
           App.createPartialSourceManga({
             mangaId,
             title,
-            image: this.absCover(posterUrl),
+            image: this.posterFromApi(m),
             subtitle: ch
           })
         );
@@ -1147,6 +1155,63 @@ var _Sources = (() => {
       return `${BASE}/title/${mangaId}`;
     }
     async getMangaDetails(mangaId) {
+      const shortId = this.shortIdFromMangaId(mangaId);
+      try {
+        const raw = await this.helper.fetchHtml(
+          `${BASE}/api/v1/manga/${encodeURIComponent(shortId)}`
+        );
+        const trimmed = raw.trim();
+        if (trimmed.startsWith("{")) {
+          const json = JSON.parse(trimmed);
+          const m = json.result ?? json.data;
+          if (m && (m.title || m.name)) {
+            const title2 = decodeEntities(
+              String(m.title ?? m.name ?? mangaId).trim()
+            );
+            const image2 = this.posterFromApi(m);
+            const desc2 = decodeEntities(
+              stripTags(
+                String(
+                  m.synopsis ?? m.description ?? m.summary ?? ""
+                )
+              )
+            );
+            const statusRaw2 = String(m.status ?? "ongoing").toLowerCase();
+            const status2 = statusRaw2.includes("complet") || statusRaw2.includes("finish") ? "Completed" : "Ongoing";
+            const author = (m.authors ?? []).map((a) => typeof a === "string" ? a : a?.name ?? "").filter((x) => x.length > 0).join(", ");
+            const artist = (m.artists ?? []).map((a) => typeof a === "string" ? a : a?.name ?? "").filter((x) => x.length > 0).join(", ");
+            const tags2 = (m.genres ?? []).map((g) => {
+              const id = String(g.id ?? g.term_id ?? "").trim();
+              const label = decodeEntities(
+                String(g.name ?? g.title ?? "").trim()
+              );
+              return id && label ? App.createTag({ id, label }) : void 0;
+            }).filter((t) => t !== void 0);
+            return App.createSourceManga({
+              id: mangaId,
+              mangaInfo: App.createMangaInfo({
+                titles: [title2],
+                image: image2,
+                status: status2,
+                author: author || "Unknown",
+                artist: artist || "Unknown",
+                tags: [
+                  App.createTagSection({
+                    id: "0",
+                    label: "genres",
+                    tags: tags2
+                  })
+                ],
+                desc: desc2 || "N/A"
+              })
+            });
+          }
+        }
+      } catch (err) {
+        if (err?.name === "CloudflareError") {
+          throw err;
+        }
+      }
       const html = await this.helper.fetchHtml(`${BASE}/title/${mangaId}`);
       const title = decodeEntities(
         stripTags(
@@ -1279,7 +1344,10 @@ var _Sources = (() => {
             }
           }
         }
-      } catch {
+      } catch (err) {
+        if (err?.name === "CloudflareError") {
+          throw err;
+        }
       }
       if (pages.length === 0) {
         const html = await this.helper.fetchHtml(
@@ -1333,74 +1401,44 @@ var _Sources = (() => {
       });
     }
     async getHomePageSections(sectionCallback) {
-      const html = await this.helper.fetchHtml(`${BASE}/`);
-      const sections = html.match(
-        /<section\b[^>]*class=["'][^"']*\bsection\b[^"']*["'][^>]*>[\s\S]*?<\/section>/gi
-      ) ?? [];
-      let emitted = 0;
-      for (const secHtml of sections) {
-        const title = stripTags(
-          secHtml.match(
-            /<h2[^>]*class=["'][^"']*section__title[^"']*["'][^>]*>([\s\S]*?)<\/h2>/i
-          )?.[1] ?? ""
-        );
-        const items = this.parseHomeCards(secHtml);
-        if (!title || items.length === 0) {
-          continue;
-        }
-        const isLatest = /latest/i.test(title);
-        const id = isLatest ? "latest_updates" : title.toLowerCase().replace(/[^a-z0-9]+/g, "_");
-        sectionCallback(
-          App.createHomeSection({
-            id,
-            title,
-            containsMoreItems: isLatest,
-            type: emitted === 0 ? "singleRowLarge" : "singleRowNormal",
-            items
-          })
-        );
-        emitted++;
-      }
-      if (emitted === 0) {
-        sectionCallback(
-          App.createHomeSection({
-            id: "latest_updates",
-            title: "Latest Updates",
-            containsMoreItems: true,
-            type: "singleRowNormal",
-            items: this.parseHomeCards(html)
-          })
-        );
-      }
+      const popularSection = App.createHomeSection({
+        id: "popular",
+        title: "Most Recent Popular",
+        containsMoreItems: true,
+        type: "singleRowLarge"
+      });
+      const latestSection = App.createHomeSection({
+        id: "latest_updates",
+        title: "Latest Updates",
+        containsMoreItems: true,
+        type: "singleRowNormal"
+      });
+      sectionCallback(popularSection);
+      sectionCallback(latestSection);
+      const [popRaw, latestRaw] = await Promise.all([
+        this.helper.fetchHtml(
+          `${BASE}/api/v1/manga?order[follows_total]=desc&page=1&limit=20&content_rating[]=safe&content_rating[]=suggestive`
+        ),
+        this.helper.fetchHtml(
+          `${BASE}/api/v1/manga?order[chapter_updated_at]=desc&page=1&limit=28&content_rating[]=safe&content_rating[]=suggestive`
+        )
+      ]);
+      popularSection.items = this.parseApiMangaList(popRaw).items;
+      latestSection.items = this.parseApiMangaList(latestRaw).items;
+      sectionCallback(popularSection);
+      sectionCallback(latestSection);
     }
     async getViewMoreItems(homepageSectionId, metadata) {
       const page = metadata?.page ?? 1;
       const order = homepageSectionId === "latest_updates" ? "order[chapter_updated_at]=desc" : "order[follows_total]=desc";
-      try {
-        const raw = await this.helper.fetchHtml(
-          `${BASE}/api/v1/manga?${order}&page=${page}&limit=28&content_rating[]=safe&content_rating[]=suggestive`
-        );
-        const { items, hasMore } = this.parseApiMangaList(raw);
-        if (items.length > 0) {
-          return App.createPagedResults({
-            results: items,
-            metadata: hasMore ? { page: page + 1 } : void 0
-          });
-        }
-      } catch (err) {
-        if (page > 1 || homepageSectionId !== "latest_updates") {
-          throw err;
-        }
-      }
-      if (page === 1 && homepageSectionId === "latest_updates") {
-        const html = await this.helper.fetchHtml(`${BASE}/`);
-        const items = this.parseHomeCards(html);
-        return App.createPagedResults({
-          results: items,
-          metadata: items.length > 0 ? { page: 2 } : void 0
-        });
-      }
-      return App.createPagedResults({ results: [] });
+      const raw = await this.helper.fetchHtml(
+        `${BASE}/api/v1/manga?${order}&page=${page}&limit=28&content_rating[]=safe&content_rating[]=suggestive`
+      );
+      const { items, hasMore } = this.parseApiMangaList(raw);
+      return App.createPagedResults({
+        results: items,
+        metadata: hasMore ? { page: page + 1 } : void 0
+      });
     }
     async getCloudflareBypassRequestAsync() {
       const ua = await this.requestManager.getDefaultUserAgent();

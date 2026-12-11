@@ -3,6 +3,7 @@ import {
     ChapterDetails,
     CloudflareBypassRequestProviding,
     ContentRating,
+    Cookie,
     HomeSection,
     PagedResults,
     PartialSourceManga,
@@ -16,8 +17,6 @@ import {
     Tag,
     TagSection
 } from '@paperback/types'
-
-import { getSourceRequestManager } from '../Manga18FX/components/SourceRequestManager'
 
 const BASE = 'https://www.mgeko.cc'
 
@@ -46,6 +45,19 @@ function headerValue(
         }
     }
     return ''
+}
+
+function hostOf(url: string): string {
+    const m = url.match(/^https?:\/\/([^/:?#]+)/i)
+    return (m?.[1] ?? '').toLowerCase()
+}
+
+function cookieMatchesHost(cookieDomain: string | undefined, host: string): boolean {
+    if (!cookieDomain || !host) {
+        return true
+    }
+    const clean = cookieDomain.replace(/^\./, '').toLowerCase()
+    return host === clean || host.endsWith('.' + clean)
 }
 
 function isCloudflareChallenge(
@@ -98,9 +110,89 @@ export const MgekoInfo: SourceInfo = {
 }
 
 export class Mgeko implements CloudflareBypassRequestProviding {
-    requestManager: RequestManager = getSourceRequestManager(BASE)
     stateManager = App.createSourceStateManager()
     private pendingChallenge?: Request
+    private hydratedCookies = false
+    private storedCookies: Record<string, string> = {}
+
+    requestManager: RequestManager = App.createRequestManager({
+        requestsPerSecond: 4,
+        requestTimeout: 20000,
+        interceptor: {
+            interceptRequest: async (request: Request): Promise<Request> => {
+                if (!this.hydratedCookies) {
+                    this.hydratedCookies = true
+                    try {
+                        const saved = (await this.stateManager.retrieve(
+                            'stored_cookies'
+                        )) as Record<string, string> | undefined
+                        if (saved && typeof saved === 'object') {
+                            this.storedCookies = { ...saved, ...this.storedCookies }
+                        }
+                    } catch {
+                        // ignore state read errors
+                    }
+                }
+
+                const host = hostOf(request.url)
+                const merged: Record<string, string> = { ...this.storedCookies }
+
+                const storeCookies =
+                    this.requestManager?.cookieStore?.getAllCookies() ?? []
+                let storeChanged = false
+                for (const c of storeCookies) {
+                    if (!cookieMatchesHost(c.domain, host)) {
+                        continue
+                    }
+                    if (c.expires && c.expires.getTime() <= Date.now()) {
+                        if (c.name in this.storedCookies) {
+                            delete this.storedCookies[c.name]
+                            delete merged[c.name]
+                            storeChanged = true
+                        }
+                        continue
+                    }
+                    if (this.storedCookies[c.name] !== c.value) {
+                        this.storedCookies[c.name] = c.value
+                        storeChanged = true
+                    }
+                    merged[c.name] = c.value
+                }
+
+                if (storeChanged) {
+                    void this.stateManager.store(
+                        'stored_cookies',
+                        this.storedCookies
+                    )
+                }
+
+                for (const c of request.cookies ?? []) {
+                    merged[c.name] = c.value
+                }
+
+                const cookieList: Cookie[] = Object.keys(merged).map((name) =>
+                    App.createCookie({
+                        name,
+                        value: merged[name] ?? '',
+                        domain: host || hostOf(BASE),
+                        path: '/'
+                    })
+                )
+
+                request.headers = {
+                    ...(request.headers ?? {}),
+                    referer: request.headers?.referer ?? `${BASE}/`
+                }
+                if (cookieList.length > 0) {
+                    request.cookies = cookieList
+                }
+                return request
+            },
+            interceptResponse: async (response: Response): Promise<Response> => {
+                return response
+            }
+        }
+    })
 
     // ---------- tiny HTML helpers (no cheerio) ----------
 
@@ -829,8 +921,15 @@ export class Mgeko implements CloudflareBypassRequestProviding {
     }
 
     async getCloudflareBypassRequestAsync(): Promise<Request> {
+        const ua = await this.requestManager.getDefaultUserAgent()
         if (this.pendingChallenge) {
-            const req = this.pendingChallenge
+            const req = App.createRequest({
+                url: this.pendingChallenge.url,
+                method: 'GET',
+                headers: {
+                    'user-agent': ua
+                }
+            })
             this.pendingChallenge = undefined
             return req
         }
@@ -839,7 +938,7 @@ export class Mgeko implements CloudflareBypassRequestProviding {
             url: `${BASE}/jumbo/manga/`,
             method: 'GET',
             headers: {
-                'user-agent': await this.requestManager.getDefaultUserAgent()
+                'user-agent': ua
             }
         })
     }
@@ -850,14 +949,11 @@ export class Mgeko implements CloudflareBypassRequestProviding {
 
     checkResponseError(response: Response): void {
         const body = typeof response.data === 'string' ? response.data : ''
-        if (isCloudflareChallenge(response.status, response.headers, body)) {
-            this.pendingChallenge = App.createRequest({
-                url: response.request?.url || `${BASE}/jumbo/manga/`,
-                method: 'GET'
-            })
-            throw new CloudflareError(this.pendingChallenge)
-        }
-        if (response.status === 403 || response.status === 503) {
+        if (
+            isCloudflareChallenge(response.status, response.headers, body) ||
+            response.status === 403 ||
+            response.status === 503
+        ) {
             this.pendingChallenge = App.createRequest({
                 url: response.request?.url || `${BASE}/jumbo/manga/`,
                 method: 'GET'

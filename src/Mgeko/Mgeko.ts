@@ -1,6 +1,7 @@
 import {
     Chapter,
     ChapterDetails,
+    CloudflareBypassRequestProviding,
     ContentRating,
     HomeSection,
     PagedResults,
@@ -20,8 +21,64 @@ import { getSourceRequestManager } from '../Manga18FX/components/SourceRequestMa
 
 const BASE = 'https://www.mgeko.cc'
 
+const CF_BODY_RE =
+    /Just a moment|cf-chl-|_cf_chl_opt|cf_chl_prog|g-recaptcha|challenge-platform/i
+
 interface PageMetadata {
     page?: number
+}
+
+function headerValue(
+    headers: Record<string, unknown> | undefined,
+    name: string
+): string {
+    if (!headers) {
+        return ''
+    }
+    const target = name.toLowerCase()
+    for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === target) {
+            const val = headers[key]
+            if (Array.isArray(val)) {
+                return String(val[0] ?? '')
+            }
+            return val !== undefined && val !== null ? String(val) : ''
+        }
+    }
+    return ''
+}
+
+function isCloudflareChallenge(
+    status: number,
+    headers: Record<string, unknown> | undefined,
+    body: string
+): boolean {
+    if (headerValue(headers, 'cf-mitigated').toLowerCase() === 'challenge') {
+        return true
+    }
+    if (status === 403 || status === 503) {
+        if (CF_BODY_RE.test(body)) {
+            return true
+        }
+        if (headerValue(headers, 'server').toLowerCase().includes('cloudflare')) {
+            return true
+        }
+    }
+    return false
+}
+
+class CloudflareError extends Error {
+    readonly request: Request
+
+    constructor(request: Request) {
+        super(
+            'CLOUDFLARE BYPASS REQUIRED:\n' +
+                'Press the cloud icon on this source to complete ' +
+                'the check, then try again.'
+        )
+        this.name = 'CloudflareError'
+        this.request = request
+    }
 }
 
 export const MgekoInfo: SourceInfo = {
@@ -40,9 +97,10 @@ export const MgekoInfo: SourceInfo = {
     sourceTags: []
 }
 
-export class Mgeko {
+export class Mgeko implements CloudflareBypassRequestProviding {
     requestManager: RequestManager = getSourceRequestManager(BASE)
     stateManager = App.createSourceStateManager()
+    private pendingChallenge?: Request
 
     // ---------- tiny HTML helpers (no cheerio) ----------
 
@@ -771,16 +829,16 @@ export class Mgeko {
     }
 
     async getCloudflareBypassRequestAsync(): Promise<Request> {
-        this.requestManager?.cookieStore?.getAllCookies().forEach((x) => {
-            this.requestManager?.cookieStore?.removeCookie(x)
-        })
+        if (this.pendingChallenge) {
+            const req = this.pendingChallenge
+            this.pendingChallenge = undefined
+            return req
+        }
 
         return App.createRequest({
             url: `${BASE}/jumbo/manga/`,
             method: 'GET',
             headers: {
-                referer: `${BASE}/`,
-                origin: BASE,
                 'user-agent': await this.requestManager.getDefaultUserAgent()
             }
         })
@@ -791,17 +849,24 @@ export class Mgeko {
     }
 
     checkResponseError(response: Response): void {
-        // 403/503 = Cloudflare challenge. Tell the user instead of
-        // silently showing nothing.
+        const body = typeof response.data === 'string' ? response.data : ''
+        if (isCloudflareChallenge(response.status, response.headers, body)) {
+            this.pendingChallenge = App.createRequest({
+                url: response.request?.url || `${BASE}/jumbo/manga/`,
+                method: 'GET'
+            })
+            throw new CloudflareError(this.pendingChallenge)
+        }
         if (response.status === 403 || response.status === 503) {
-            throw new Error(
-                'CLOUDFLARE BYPASS REQUIRED:\n' +
-                    'Press the cloud icon on this source to complete ' +
-                    'the check, then try again.'
-            )
+            this.pendingChallenge = App.createRequest({
+                url: response.request?.url || `${BASE}/jumbo/manga/`,
+                method: 'GET'
+            })
+            throw new CloudflareError(this.pendingChallenge)
         }
         if (response.status === 404) {
             throw new Error(`Page not found: ${response.request.url}`)
         }
+        this.pendingChallenge = undefined
     }
 }

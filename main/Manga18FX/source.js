@@ -763,7 +763,7 @@ var _Sources = (() => {
   // src/Manga18FX/Manga18FX.ts
   var BASE = "https://www.mgeko.cc";
   var MgekoInfo = {
-    version: "1.2.0",
+    version: "1.2.1",
     name: "Mgeko",
     description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
@@ -771,7 +771,7 @@ var _Sources = (() => {
     icon: "icon.png",
     contentRating: import_types.ContentRating.EVERYONE,
     websiteBaseURL: `${BASE}/jumbo/manga/`,
-    intents: import_types.SourceIntents.MANGA_CHAPTERS | import_types.SourceIntents.HOMEPAGE_SECTIONS,
+    intents: import_types.SourceIntents.MANGA_CHAPTERS | import_types.SourceIntents.HOMEPAGE_SECTIONS | import_types.SourceIntents.CLOUDFLARE_BYPASS_REQUIRED,
     sourceTags: []
   };
   var Mgeko = class {
@@ -871,14 +871,6 @@ var _Sources = (() => {
       }
       return seconds;
     }
-    /**
-     * Short human-readable age for the chapter NAME.
-     * Sources in order:
-     *   1. <time> inner relative text ("1 hour, 3 minutes")
-     *   2. "Added ..." text
-     *   3. bare relative text
-     *   4. datetime="..." attribute converted to an age
-     */
     extractChapterAge(block) {
       const timeInner = this.stripTags(
         block.match(/<time\b[^>]*>([\s\S]*?)<\/time>/i)?.[1] ?? ""
@@ -976,7 +968,6 @@ var _Sources = (() => {
       }
       return "";
     }
-    /** seconds -> "55 min ago" / "2 wk 6 d ago" etc. */
     secondsToShortAge(s) {
       if (s < 60) {
         return `${s} sec ago`;
@@ -1009,18 +1000,6 @@ var _Sources = (() => {
       return remMonths > 0 ? `${years} yr ${remMonths} mo ago` : `${years} yr ago`;
     }
     // ---------- update cards from /jumbo/manga/ ----------
-    /**
-     * THE SITE CHANGED (2026-12): cards are now shaped like:
-     *   <a href=".../manga/<slug>/" title="Title">
-     *     <img src="cover">
-     *     [rating] **Title****Chapter 65-eng-li** _update_ Added 0 minutes
-     *   </a>
-     * - titles in bold (or <strong>/<b>) spans, not <h4> headings
-     * - chapter number is TEXT ("Chapter 65-eng-li"), not in the href
-     * - "Added X minutes/hours" relative time inside the card
-     * This parser handles BOTH the new bold-span shape and the
-     * old heading shape.
-     */
     parseUpdateCards(html) {
       const results = [];
       const seen = /* @__PURE__ */ new Set();
@@ -1035,12 +1014,12 @@ var _Sources = (() => {
         if (!slug || seen.has(slug)) {
           continue;
         }
-        seen.add(slug);
         const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
         const text = this.stripTags(inner);
         if (!/Added\s+/i.test(text)) {
           continue;
         }
+        seen.add(slug);
         let title = "";
         const boldMatch = inner.match(
           /<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/i
@@ -1080,10 +1059,7 @@ var _Sources = (() => {
         const age = secondsAgo > 0 ? this.secondsToShortAge(secondsAgo) : "";
         const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
         const image = this.imageSrcFromTag(imgTag);
-        const subtitle = [
-          num ? "Ch. " + num : "",
-          age
-        ].filter((x) => x.length > 0).join(" \xB7 ");
+        const subtitle = [num ? "Ch. " + num : "", age].filter((x) => x.length > 0).join(" \xB7 ");
         results.push(
           App.createPartialSourceManga({
             mangaId: slug,
@@ -1397,16 +1373,28 @@ var _Sources = (() => {
       });
     }
     async getCloudflareBypassRequestAsync() {
+      this.requestManager?.cookieStore?.getAllCookies().forEach((x) => {
+        this.requestManager?.cookieStore?.removeCookie(x);
+      });
       return App.createRequest({
         url: `${BASE}/jumbo/manga/`,
         method: "GET",
-        headers: { referer: `${BASE}/`, origin: BASE }
+        headers: {
+          referer: `${BASE}/`,
+          origin: BASE,
+          "user-agent": await this.requestManager.getDefaultUserAgent()
+        }
       });
     }
     async getCloudflareBypassRequest() {
       return this.getCloudflareBypassRequestAsync();
     }
     checkResponseError(response) {
+      if (response.status === 403 || response.status === 503) {
+        throw new Error(
+          "CLOUDFLARE BYPASS REQUIRED:\nPress the cloud icon on this source to complete the check, then try again."
+        );
+      }
       if (response.status === 404) {
         throw new Error(`Page not found: ${response.request.url}`);
       }

@@ -977,7 +977,7 @@ var _Sources = (() => {
     ["30", "Wuxia"]
   ];
   var ComixInfo = {
-    version: "1.0.2",
+    version: "1.0.3",
     name: "Comix",
     description: "Extension that pulls manga and webtoons from comix.st.",
     author: "YourName",
@@ -996,6 +996,22 @@ var _Sources = (() => {
         stateManager: this.stateManager
       });
       this.helper = new SourceHelper(BASE, this.requestManager);
+    }
+    async fetchApi(url) {
+      const response = await this.requestManager.schedule(
+        App.createRequest({
+          url,
+          method: "GET",
+          headers: {
+            accept: "application/json, text/plain, */*",
+            origin: BASE,
+            referer: `${BASE}/`
+          }
+        }),
+        1
+      );
+      this.helper.checkResponseError(response);
+      return response.data;
     }
     shortIdFromMangaId(mangaId) {
       return mangaId.split("-")[0] ?? mangaId;
@@ -1027,60 +1043,6 @@ var _Sources = (() => {
         return this.absCover(m.cover);
       }
       return "";
-    }
-    parseHomeCards(html) {
-      const results = [];
-      const seen = /* @__PURE__ */ new Set();
-      for (const block of html.match(
-        /<a\b[^>]*class=["'][^"']*\bcard\b[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
-      ) ?? []) {
-        const openEnd = block.indexOf(">");
-        const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
-        const href = getAttr(openTag, "href");
-        const slugMatch = href.match(/\/title\/([^/?#]+)/i);
-        const mangaId = slugMatch?.[1] ?? "";
-        if (!mangaId || seen.has(mangaId)) {
-          continue;
-        }
-        seen.add(mangaId);
-        const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
-        const titleTag = inner.match(
-          /<div\b[^>]*class=["'][^"']*card__title[^"']*["'][^>]*>/i
-        )?.[0] ?? "";
-        const titleText = stripTags(
-          inner.match(
-            /class=["'][^"']*card__title[^"']*["'][^>]*>([\s\S]*?)<\/div>/i
-          )?.[1] ?? ""
-        );
-        const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
-        const title = decodeEntities(
-          getAttr(titleTag, "title") || titleText || getAttr(openTag, "title") || getAttr(imgTag, "alt")
-        );
-        if (!title) {
-          continue;
-        }
-        const ch = stripTags(
-          inner.match(
-            /class=["'][^"']*card__ch[^"']*["'][^>]*>([\s\S]*?)<\/span>/i
-          )?.[1] ?? ""
-        );
-        const time = stripTags(
-          inner.match(
-            /class=["'][^"']*card__time[^"']*["'][^>]*>([\s\S]*?)<\/span>/i
-          )?.[1] ?? ""
-        );
-        const subtitle = [ch, time].filter((x) => x.length > 0).join(" \xB7 ");
-        const image = imageSrcFromTag(BASE, imgTag);
-        results.push(
-          App.createPartialSourceManga({
-            mangaId,
-            title,
-            image,
-            subtitle
-          })
-        );
-      }
-      return results;
     }
     parseBrowseHtmlCards(html) {
       const results = [];
@@ -1157,7 +1119,7 @@ var _Sources = (() => {
     async getMangaDetails(mangaId) {
       const shortId = this.shortIdFromMangaId(mangaId);
       try {
-        const raw = await this.helper.fetchHtml(
+        const raw = await this.fetchApi(
           `${BASE}/api/v1/manga/${encodeURIComponent(shortId)}`
         );
         const trimmed = raw.trim();
@@ -1280,7 +1242,7 @@ var _Sources = (() => {
       let sortingIndex = 0;
       let page = 1;
       while (page <= 20) {
-        const raw = await this.helper.fetchHtml(
+        const raw = await this.fetchApi(
           `${BASE}/api/v1/manga/${encodeURIComponent(shortId)}/chapters?page=${page}&limit=100&order[number]=desc`
         );
         const trimmed = raw.trim();
@@ -1330,7 +1292,7 @@ var _Sources = (() => {
       const numericId = chapterId.split("-")[0] ?? chapterId;
       const pages = [];
       try {
-        const raw = await this.helper.fetchHtml(
+        const raw = await this.fetchApi(
           `${BASE}/api/v1/chapters/${encodeURIComponent(numericId)}`
         );
         const trimmed = raw.trim();
@@ -1391,9 +1353,7 @@ var _Sources = (() => {
       if (genres) {
         parts.push(genres, "genres_mode=and");
       }
-      const raw = await this.helper.fetchHtml(
-        `${BASE}/api/v1/manga?${parts.join("&")}`
-      );
+      const raw = await this.fetchApi(`${BASE}/api/v1/manga?${parts.join("&")}`);
       const { items, hasMore } = this.parseApiMangaList(raw);
       return App.createPagedResults({
         results: items,
@@ -1416,10 +1376,10 @@ var _Sources = (() => {
       sectionCallback(popularSection);
       sectionCallback(latestSection);
       const [popRaw, latestRaw] = await Promise.all([
-        this.helper.fetchHtml(
+        this.fetchApi(
           `${BASE}/api/v1/manga?order[follows_total]=desc&page=1&limit=20&content_rating[]=safe&content_rating[]=suggestive`
         ),
-        this.helper.fetchHtml(
+        this.fetchApi(
           `${BASE}/api/v1/manga?order[chapter_updated_at]=desc&page=1&limit=28&content_rating[]=safe&content_rating[]=suggestive`
         )
       ]);
@@ -1431,7 +1391,7 @@ var _Sources = (() => {
     async getViewMoreItems(homepageSectionId, metadata) {
       const page = metadata?.page ?? 1;
       const order = homepageSectionId === "latest_updates" ? "order[chapter_updated_at]=desc" : "order[follows_total]=desc";
-      const raw = await this.helper.fetchHtml(
+      const raw = await this.fetchApi(
         `${BASE}/api/v1/manga?${order}&page=${page}&limit=28&content_rating[]=safe&content_rating[]=suggestive`
       );
       const { items, hasMore } = this.parseApiMangaList(raw);

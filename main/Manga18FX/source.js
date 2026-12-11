@@ -724,8 +724,8 @@ var _Sources = (() => {
   // src/Manga18FX/Manga18FX.ts
   var Manga18FX_exports = {};
   __export(Manga18FX_exports, {
-    Manga18FX: () => Manga18FX,
-    Manga18FXInfo: () => Manga18FXInfo
+    Mgeko: () => Mgeko,
+    MgekoInfo: () => MgekoInfo
   });
   var import_types = __toESM(require_lib());
 
@@ -761,20 +761,20 @@ var _Sources = (() => {
   };
 
   // src/Manga18FX/Manga18FX.ts
-  var BASE = "https://manga18fx.com";
-  var Manga18FXInfo = {
-    version: "1.0.9",
-    name: "Manga18FX",
-    description: "Extension that pulls manga from manga18fx.com.",
+  var BASE = "https://www.mgeko.cc";
+  var MgekoInfo = {
+    version: "1.2.0",
+    name: "Mgeko",
+    description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
     authorWebsite: "https://github.com/merijaf924",
     icon: "icon.png",
-    contentRating: import_types.ContentRating.ADULT,
-    websiteBaseURL: `${BASE}/`,
+    contentRating: import_types.ContentRating.EVERYONE,
+    websiteBaseURL: `${BASE}/jumbo/manga/`,
     intents: import_types.SourceIntents.MANGA_CHAPTERS | import_types.SourceIntents.HOMEPAGE_SECTIONS,
     sourceTags: []
   };
-  var Manga18FX = class {
+  var Mgeko = class {
     constructor() {
       this.requestManager = getSourceRequestManager(BASE);
       this.stateManager = App.createSourceStateManager();
@@ -787,7 +787,7 @@ var _Sources = (() => {
       ).replace(
         /&#(\d+);/g,
         (_m, d) => String.fromCharCode(parseInt(d, 10))
-      ).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim();
+      ).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&nbsp;/gi, " ").replace(/\u00a0/g, " ").trim();
     }
     stripTags(input) {
       return this.decodeEntities(
@@ -809,14 +809,8 @@ var _Sources = (() => {
       }
       return "";
     }
-    chapterHrefToId(href) {
-      if (!href || typeof href !== "string") {
-        return "";
-      }
-      return href.replace(/^https?:\/\/[^/]+/, "").split("?")[0].replace(/\/$/, "");
-    }
     absoluteImage(src) {
-      if (!src) {
+      if (!src || src.startsWith("data:")) {
         return "";
       }
       let full = src;
@@ -832,66 +826,270 @@ var _Sources = (() => {
         return "";
       }
       const src = this.getAttr(imgTag, "data-src") || this.getAttr(imgTag, "data-lazy-src") || this.getAttr(imgTag, "data-original") || this.getAttr(imgTag, "src") || this.getAttr(imgTag, "srcset").split(" ")[0] || "";
-      if (!src || src.includes("search-loading")) {
+      if (!src || src.startsWith("data:") || src.includes("placeholder") || src.includes("loading") || src.includes(".svg")) {
         return "";
       }
       return this.absoluteImage(src);
     }
-    // ---------- card parsing ----------
-    parseCards(html) {
-      const latestIdx = html.toUpperCase().indexOf("LATEST MANGA UPDATES");
-      if (latestIdx >= 0) {
-        html = html.slice(latestIdx);
+    // ---------- time parsing ----------
+    relativeTimeToSeconds(text) {
+      if (!text) {
+        return 0;
       }
-      const images = {};
-      const titles = {};
-      const subtitles = {};
-      const anchors = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) ?? [];
+      let seconds = 0;
+      const hour = 3600;
+      const re = /(\d+)\s*(second|minute|hour|day|week|month|year)s?/gi;
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        const n = Number(m[1]);
+        if (Number.isNaN(n)) {
+          continue;
+        }
+        switch (m[2].toLowerCase()) {
+          case "second":
+            seconds += n;
+            break;
+          case "minute":
+            seconds += n * 60;
+            break;
+          case "hour":
+            seconds += n * hour;
+            break;
+          case "day":
+            seconds += n * 24 * hour;
+            break;
+          case "week":
+            seconds += n * 168 * hour;
+            break;
+          case "month":
+            seconds += n * 730 * hour;
+            break;
+          case "year":
+            seconds += n * 8766 * hour;
+            break;
+        }
+      }
+      return seconds;
+    }
+    /**
+     * Short human-readable age for the chapter NAME.
+     * Sources in order:
+     *   1. <time> inner relative text ("1 hour, 3 minutes")
+     *   2. "Added ..." text
+     *   3. bare relative text
+     *   4. datetime="..." attribute converted to an age
+     */
+    extractChapterAge(block) {
+      const timeInner = this.stripTags(
+        block.match(/<time\b[^>]*>([\s\S]*?)<\/time>/i)?.[1] ?? ""
+      );
+      if (timeInner) {
+        const s = this.relativeTimeToSeconds(timeInner);
+        if (s > 0) {
+          return this.secondsToShortAge(s);
+        }
+      }
+      const added = this.stripTags(block).match(
+        /Added\s+((?:\d+\s*[a-z]+[\s,]*)+)/i
+      )?.[1];
+      if (added) {
+        const s = this.relativeTimeToSeconds(added);
+        if (s > 0) {
+          return this.secondsToShortAge(s);
+        }
+      }
+      const bare = this.stripTags(block).match(
+        /(?:^|\s)[0-9.\-]+[-\w]*\s+((?:\d+\s*(?:second|minute|hour|day|week|month|year)s?[\s,]*)+)/i
+      )?.[1];
+      if (bare) {
+        const s = this.relativeTimeToSeconds(bare);
+        if (s > 0) {
+          return this.secondsToShortAge(s);
+        }
+      }
+      const dtAttr = this.decodeEntities(
+        block.match(/datetime="([^"]+)"/i)?.[1] ?? ""
+      );
+      if (dtAttr) {
+        const iso = dtAttr.match(
+          /(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/
+        );
+        if (iso) {
+          const then = Math.floor(
+            Date.UTC(
+              Number(iso[1]),
+              Number(iso[2]) - 1,
+              Number(iso[3]),
+              Number(iso[4]),
+              Number(iso[5])
+            ) / 1e3
+          );
+          const diff = Math.floor(Date.now() / 1e3) - then;
+          if (diff > 0) {
+            return this.secondsToShortAge(diff);
+          }
+        }
+        const months = {
+          jan: 0,
+          feb: 1,
+          mar: 2,
+          apr: 3,
+          may: 4,
+          jun: 5,
+          jul: 6,
+          aug: 7,
+          sep: 8,
+          oct: 9,
+          nov: 10,
+          dec: 11
+        };
+        const m = dtAttr.match(
+          /([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})(?:,?\s+(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?))?/i
+        );
+        if (m) {
+          const month = months[(m[1] ?? "").toLowerCase().slice(0, 3)] ?? -1;
+          let hour = m[4] !== void 0 ? Number(m[4]) : 0;
+          const minute = m[5] !== void 0 ? Number(m[5]) : 0;
+          const ampm = (m[6] ?? "am").toLowerCase();
+          if (ampm.startsWith("p") && hour < 12) {
+            hour += 12;
+          }
+          if (ampm.startsWith("a") && hour === 12) {
+            hour = 0;
+          }
+          if (month >= 0) {
+            const then = Math.floor(
+              Date.UTC(
+                Number(m[3]),
+                month,
+                Number(m[2]),
+                hour,
+                minute
+              ) / 1e3
+            );
+            const diff = Math.floor(Date.now() / 1e3) - then;
+            if (diff > 0) {
+              return this.secondsToShortAge(diff);
+            }
+          }
+        }
+      }
+      return "";
+    }
+    /** seconds -> "55 min ago" / "2 wk 6 d ago" etc. */
+    secondsToShortAge(s) {
+      if (s < 60) {
+        return `${s} sec ago`;
+      }
+      const minutes = Math.floor(s / 60);
+      if (minutes < 60) {
+        return `${minutes} min ago`;
+      }
+      const hours = Math.floor(minutes / 60);
+      if (hours < 24) {
+        const remMin = minutes % 60;
+        return remMin > 0 ? `${hours} hr ${remMin} min ago` : `${hours} hr ago`;
+      }
+      const days = Math.floor(hours / 24);
+      if (days < 7) {
+        return `${days} d ago`;
+      }
+      const weeks = Math.floor(days / 7);
+      if (weeks < 5) {
+        const remDays = days % 7;
+        return remDays > 0 ? `${weeks} wk ${remDays} d ago` : `${weeks} wk ago`;
+      }
+      const months = Math.floor(days / 30);
+      if (months < 12) {
+        const remWeeks = Math.floor(days % 30 / 7);
+        return remWeeks > 0 ? `${months} mo ${remWeeks} wk ago` : `${months} mo ago`;
+      }
+      const years = Math.floor(days / 365);
+      const remMonths = Math.floor(days % 365 / 30);
+      return remMonths > 0 ? `${years} yr ${remMonths} mo ago` : `${years} yr ago`;
+    }
+    // ---------- update cards from /jumbo/manga/ ----------
+    /**
+     * THE SITE CHANGED (2026-12): cards are now shaped like:
+     *   <a href=".../manga/<slug>/" title="Title">
+     *     <img src="cover">
+     *     [rating] **Title****Chapter 65-eng-li** _update_ Added 0 minutes
+     *   </a>
+     * - titles in bold (or <strong>/<b>) spans, not <h4> headings
+     * - chapter number is TEXT ("Chapter 65-eng-li"), not in the href
+     * - "Added X minutes/hours" relative time inside the card
+     * This parser handles BOTH the new bold-span shape and the
+     * old heading shape.
+     */
+    parseUpdateCards(html) {
+      const results = [];
+      const seen = /* @__PURE__ */ new Set();
+      const anchors = html.match(
+        /<a\b[^>]*href="[^"]*\/manga\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? [];
       for (const block of anchors) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
         const href = this.getAttr(openTag, "href");
-        const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
-        if (href.includes("/chapter-")) {
-          const parts = href.split("?")[0].replace(/\/$/, "").split("/").filter((x) => x.length > 0);
-          const slug2 = parts.length >= 3 && parts[0] === "manga" ? parts[1] ?? "" : "";
-          const num = href.match(/chapter-([0-9.]+)/i)?.[1];
-          if (slug2 && !subtitles[slug2]) {
-            subtitles[slug2] = num ? `Ch. ${num}` : "";
-          }
-          continue;
-        }
         const slug = this.slugFromHref(href);
-        if (!slug || titles[slug]) {
+        if (!slug || seen.has(slug)) {
           continue;
         }
-        let title = this.getAttr(openTag, "title");
+        seen.add(slug);
+        const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
+        const text = this.stripTags(inner);
+        if (!/Added\s+/i.test(text)) {
+          continue;
+        }
+        let title = "";
+        const boldMatch = inner.match(
+          /<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/i
+        );
+        if (boldMatch?.[1]) {
+          title = this.stripTags(boldMatch[1]);
+        }
         if (!title) {
-          title = this.stripTags(inner);
+          title = this.stripTags(
+            inner.match(
+              /<h[2-6][^>]*>([\s\S]*?)<\/h[2-6]>/i
+            )?.[1] ?? ""
+          );
         }
-        if (!title || title.length < 2 || title.toLowerCase().startsWith("read ") || title === "18+") {
+        if (!title) {
+          title = this.getAttr(openTag, "title");
+        }
+        title = this.decodeEntities(title);
+        if (!title || title.length < 2) {
           continue;
         }
-        titles[slug] = title;
-        const imgTag = inner.match(/<img\b[^>]*>/i)?.[0];
-        if (imgTag) {
-          const src = this.imageSrcFromTag(imgTag);
-          if (src && !images[slug]) {
-            images[slug] = src;
-          }
+        let num = "";
+        const chText = text.match(
+          /Chapter\s+([0-9]+(?:\.[0-9]+)?)(?:[-\s])/i
+        );
+        if (chText?.[1]) {
+          num = chText[1];
+        } else {
+          num = inner.match(
+            /chapter-([0-9]+(?:\.[0-9]+)?)/i
+          )?.[1] ?? "";
         }
-      }
-      const results = [];
-      for (const [slug, title] of Object.entries(titles)) {
-        if (!slug || !title || title.trim().length < 2) {
-          continue;
-        }
+        const addedText = text.match(
+          /Added\s+([\d\s,]+(?:minutes?|hours?|days?|weeks?|months?|years?)[\s\S]*)/i
+        )?.[1];
+        const secondsAgo = addedText ? this.relativeTimeToSeconds(addedText) : 0;
+        const age = secondsAgo > 0 ? this.secondsToShortAge(secondsAgo) : "";
+        const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
+        const image = this.imageSrcFromTag(imgTag);
+        const subtitle = [
+          num ? "Ch. " + num : "",
+          age
+        ].filter((x) => x.length > 0).join(" \xB7 ");
         results.push(
           App.createPartialSourceManga({
             mangaId: slug,
             title,
-            image: images[slug] ?? "",
-            subtitle: subtitles[slug] ?? ""
+            image,
+            subtitle
           })
         );
       }
@@ -899,12 +1097,12 @@ var _Sources = (() => {
     }
     // ---------- source methods ----------
     async getMangaShareUrl(mangaId) {
-      return `${BASE}/manga/${mangaId}`;
+      return `${BASE}/manga/${mangaId}/`;
     }
     async getMangaDetails(mangaId) {
       const response = await this.requestManager.schedule(
         App.createRequest({
-          url: `${BASE}/manga/${mangaId}`,
+          url: `${BASE}/manga/${mangaId}/`,
           method: "GET"
         }),
         1
@@ -914,55 +1112,51 @@ var _Sources = (() => {
       const title = this.stripTags(
         html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? ""
       ) || mangaId;
-      const author = (html.match(
-        /<a\b[^>]*\/manga-author\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
-      ) ?? []).map(
-        (block) => this.stripTags(
-          block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
-        )
-      ).filter((x) => x.length > 0).join(", ");
-      const artist = (html.match(
-        /<a\b[^>]*\/manga-artist\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
-      ) ?? []).map(
-        (block) => this.stripTags(
-          block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
-        )
-      ).filter((x) => x.length > 0).join(", ");
-      const genreBlock = html.match(
-        /<div[^>]*class="[^"]*genres-content[^"]*"[\s\S]*?<\/div>/i
-      )?.[0] ?? "";
+      const author = this.stripTags(
+        html.match(/Author:\s*<a\b[^>]*>([\s\S]*?)<\/a>/i)?.[1] ?? ""
+      );
       const tags = [];
       const seenGenres = /* @__PURE__ */ new Set();
-      for (const block of genreBlock.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) ?? []) {
-        const openEnd = block.indexOf(">");
-        const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
-        const id = (this.getAttr(openTag, "href") ?? "").replace(/\/$/, "").split("/").pop() ?? "";
+      for (const block of html.match(
+        /<a\b[^>]*genre_included=[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? []) {
         const label = this.stripTags(
           block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
         );
-        if (id && label && !seenGenres.has(id)) {
+        const id = label.toLowerCase();
+        if (label && !seenGenres.has(id)) {
           seenGenres.add(id);
           tags.push(App.createTag({ id, label }));
         }
       }
       let desc = this.stripTags(
-        html.match(/Summary\s*<\/h2>\s*<p[^>]*>([\s\S]*?)<\/p>/i)?.[1] ?? ""
+        html.match(
+          /The Summary is\s*(?:<\/?[a-z]*[^>]*>\s*)*([\s\S]*?)<\/p>/i
+        )?.[1] ?? ""
       );
       if (!desc || desc.length < 20) {
         for (const p of html.match(/<p[^>]*>[\s\S]*?<\/p>/gi) ?? []) {
-          const text = this.stripTags(
-            p.replace(/^<p[^>]*>/i, "").replace(/<\/p>$/i, "")
-          );
+          const text = this.stripTags(p);
           if (text.length > 80) {
             desc = text;
             break;
           }
         }
       }
-      const coverTag = html.match(
-        /<img\b[^>]*class="[^"]*img-loading[^"]*"[^>]*>/i
-      )?.[0] ?? "";
-      const image = this.imageSrcFromTag(coverTag);
+      let image = "";
+      for (const imgTag of html.match(
+        /<img\b[^>]*imgsrv[^>]*>/gi
+      ) ?? []) {
+        const src = this.imageSrcFromTag(imgTag);
+        if (src) {
+          image = src;
+          break;
+        }
+      }
+      const rawStatus = this.stripTags(
+        html.match(/(Ongoing|Completed|Hiatus)\s*Status/i)?.[1] ?? "Ongoing"
+      );
+      const status = rawStatus.toLowerCase().startsWith("complet") ? "Completed" : "Ongoing";
       const tagSections = [
         App.createTagSection({ id: "0", label: "genres", tags })
       ];
@@ -971,58 +1165,68 @@ var _Sources = (() => {
         mangaInfo: App.createMangaInfo({
           titles: [title],
           image,
-          status: "Ongoing",
+          status,
           author: author || "Unknown",
-          artist: artist || "Unknown",
+          artist: "Unknown",
           tags: tagSections,
           desc: desc || "N/A"
         })
       });
     }
     async getChapters(mangaId) {
-      const response = await this.requestManager.schedule(
-        App.createRequest({
-          url: `${BASE}/manga/${mangaId}`,
-          method: "GET"
-        }),
-        1
-      );
-      this.checkResponseError(response);
-      const html = response.data;
-      const ownPrefix = `/manga/${mangaId}/chapter-`;
+      let html = "";
+      try {
+        const allResponse = await this.requestManager.schedule(
+          App.createRequest({
+            url: `${BASE}/manga/${mangaId}/all-chapters/`,
+            method: "GET"
+          }),
+          1
+        );
+        const allHtml = allResponse.data;
+        if (allResponse.status === 200 && allHtml.includes("chapter-")) {
+          html = allHtml;
+        }
+      } catch {
+      }
+      if (!html) {
+        const response = await this.requestManager.schedule(
+          App.createRequest({
+            url: `${BASE}/manga/${mangaId}/`,
+            method: "GET"
+          }),
+          1
+        );
+        this.checkResponseError(response);
+        html = response.data;
+      }
       const chapters = [];
       let sortingIndex = 0;
-      const anchors = html.match(
-        /<a\b[^>]*\/chapter-[0-9.]+[^>]*>[\s\S]*?<\/a>/gi
-      ) ?? [];
       const seenIds = /* @__PURE__ */ new Set();
+      const anchors = html.match(
+        /<a\b[^>]*\/reader\/en\/[^"]*chapter-[0-9][^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? [];
       for (const block of anchors) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
         const href = this.getAttr(openTag, "href");
-        const name = this.stripTags(
-          block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
-        );
-        if (!name || /^read\s+(first|last)$/i.test(name.trim())) {
-          continue;
-        }
         if (!href) {
           continue;
         }
-        const id = this.chapterHrefToId(href);
-        if (!id || !id.startsWith(ownPrefix)) {
+        const num = href.match(/chapter-([0-9]+(?:\.[0-9]+)?)/i)?.[1] ?? "";
+        if (!num) {
           continue;
         }
+        const id = href.split("?")[0].replace(/\/$/, "");
         if (seenIds.has(id)) {
           continue;
         }
         seenIds.add(id);
-        const num = id.match(/chapter-([0-9.]+)/i)?.[1] ?? "0";
         chapters.push({
           id,
           langCode: "en",
-          chapNum: Number(num),
-          name,
+          chapNum: Number(num) || 0,
+          name: this.extractChapterAge(block),
           time: 0,
           sortingIndex,
           volume: 0,
@@ -1039,7 +1243,7 @@ var _Sources = (() => {
       }).reverse();
     }
     async getChapterDetails(mangaId, chapterId) {
-      const url = chapterId.startsWith("http") ? chapterId : `${BASE}${chapterId}`;
+      const url = chapterId.startsWith("http") ? chapterId : `${BASE}${chapterId}/`;
       const response = await this.requestManager.schedule(
         App.createRequest({ url, method: "GET" }),
         1
@@ -1047,11 +1251,10 @@ var _Sources = (() => {
       this.checkResponseError(response);
       const html = response.data;
       const pages = [];
-      const imgTags = html.match(/<img\b[^>]*>/gi) ?? [];
-      for (const imgTag of imgTags) {
+      for (const imgTag of html.match(/<img\b[^>]*>/gi) ?? []) {
         const src = this.getAttr(imgTag, "data-src") || this.getAttr(imgTag, "src");
-        if (src && !src.includes("search-loading") && (src.includes(".manga18fx.com") || src.includes("/online/"))) {
-          pages.push(encodeURI(this.decodeEntities(src)));
+        if (src && (src.includes("imgsrv") || src.includes("fastcdn")) && !src.includes("placeholder") && !src.includes("loading") && !src.includes(".svg")) {
+          pages.push(this.absoluteImage(src));
         }
       }
       if (pages.length === 0) {
@@ -1063,24 +1266,24 @@ var _Sources = (() => {
     }
     async getSearchTags() {
       const response = await this.requestManager.schedule(
-        App.createRequest({ url: `${BASE}/`, method: "GET" }),
+        App.createRequest({
+          url: `${BASE}/browse-comics/`,
+          method: "GET"
+        }),
         1
       );
       this.checkResponseError(response);
       const html = response.data;
       const tags = [];
       const seen = /* @__PURE__ */ new Set();
-      const anchors = html.match(
-        /<a\b[^>]*\/manga-genre\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
-      ) ?? [];
-      for (const block of anchors) {
-        const openEnd = block.indexOf(">");
-        const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
-        const id = (this.getAttr(openTag, "href") ?? "").replace(/\/$/, "").split("/").pop() ?? "";
+      for (const block of html.match(
+        /<a\b[^>]*genre_included=[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? []) {
         const label = this.stripTags(
           block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
         );
-        if (id && label && label.length > 1 && !seen.has(id)) {
+        const id = label.toLowerCase();
+        if (label && label.length > 1 && !seen.has(id)) {
           seen.add(id);
           tags.push(App.createTag({ id, label }));
         }
@@ -1091,41 +1294,88 @@ var _Sources = (() => {
       const search = encodeURIComponent(query?.title ?? "");
       const response = await this.requestManager.schedule(
         App.createRequest({
-          url: `${BASE}/?s=${search}&post_type=wp-manga`,
+          url: `${BASE}/browse-comics/?query=${search}`,
           method: "GET"
         }),
         1
       );
       this.checkResponseError(response);
       const html = response.data;
-      let items = this.parseCards(html);
-      if (query?.title) {
-        const needle = query.title.toLowerCase().trim();
-        items = items.filter(
-          (item) => item.title?.toLowerCase().includes(needle) ?? false
+      const items = this.parseBrowseCards(html);
+      return App.createPagedResults({ results: items });
+    }
+    parseBrowseCards(html) {
+      const results = [];
+      const seen = /* @__PURE__ */ new Set();
+      const anchors = html.match(
+        /<a\b[^>]*href="[^"]*\/manga\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+      ) ?? [];
+      for (const block of anchors) {
+        const openEnd = block.indexOf(">");
+        const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
+        const href = this.getAttr(openTag, "href");
+        const slug = this.slugFromHref(href);
+        if (!slug || seen.has(slug)) {
+          continue;
+        }
+        seen.add(slug);
+        const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
+        let title = "";
+        const boldMatch = inner.match(
+          /<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/i
+        );
+        if (boldMatch?.[1]) {
+          title = this.stripTags(boldMatch[1]);
+        }
+        if (!title) {
+          title = this.stripTags(
+            inner.match(
+              /<h[2-6][^>]*>([\s\S]*?)<\/h[2-6]>/i
+            )?.[1] ?? ""
+          );
+        }
+        if (!title) {
+          title = this.getAttr(openTag, "title");
+        }
+        if (!title) {
+          title = this.stripTags(inner);
+        }
+        title = this.decodeEntities(title);
+        const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
+        const image = this.imageSrcFromTag(imgTag);
+        if (!title || title.length < 2) {
+          continue;
+        }
+        results.push(
+          App.createPartialSourceManga({
+            mangaId: slug,
+            title,
+            image,
+            subtitle: ""
+          })
         );
       }
-      return App.createPagedResults({ results: items });
+      return results;
     }
     async getHomePageSections(sectionCallback) {
       const section = App.createHomeSection({
         id: "latest_updates",
-        title: "Latest Manga Updates",
+        title: "Recently Updated",
         containsMoreItems: true,
         type: "singleRowNormal"
       });
       sectionCallback(section);
       const response = await this.requestManager.schedule(
-        App.createRequest({ url: `${BASE}/`, method: "GET" }),
+        App.createRequest({
+          url: `${BASE}/jumbo/manga/`,
+          method: "GET"
+        }),
         1
       );
       this.checkResponseError(response);
-      section.items = this.parseCards(response.data);
+      section.items = this.parseUpdateCards(response.data);
       sectionCallback(section);
     }
-    /**
-     * The red expand-arrow grid. Pages through manga18fx.com/page/N.
-     */
     async getViewMoreItems(homepageSectionId, metadata) {
       if (homepageSectionId !== "latest_updates") {
         throw new Error(
@@ -1133,14 +1383,14 @@ var _Sources = (() => {
         );
       }
       const page = metadata?.page ?? 1;
-      const url = page === 1 ? `${BASE}/` : `${BASE}/page/${page}`;
+      const url = page === 1 ? `${BASE}/jumbo/manga/` : `${BASE}/jumbo/manga/?results=${page}&filter=All`;
       const response = await this.requestManager.schedule(
         App.createRequest({ url, method: "GET" }),
         1
       );
       this.checkResponseError(response);
-      const items = this.parseCards(response.data);
-      const nextMetadata = items.length > 0 ? { page: page + 1 } : void 0;
+      const items = this.parseUpdateCards(response.data);
+      const nextMetadata = items.length > 0 && page < 10 ? { page: page + 1 } : void 0;
       return App.createPagedResults({
         results: items,
         metadata: nextMetadata
@@ -1148,7 +1398,7 @@ var _Sources = (() => {
     }
     async getCloudflareBypassRequestAsync() {
       return App.createRequest({
-        url: `${BASE}/`,
+        url: `${BASE}/jumbo/manga/`,
         method: "GET",
         headers: { referer: `${BASE}/`, origin: BASE }
       });

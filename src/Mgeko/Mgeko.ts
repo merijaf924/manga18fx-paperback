@@ -93,7 +93,7 @@ interface UpdatesDataPayload {
 }
 
 export const MgekoInfo: SourceInfo = {
-    version: '1.2.7',
+    version: '1.2.9',
     name: 'Mgeko',
     description: 'Extension that pulls manga from mgeko.cc.',
     author: 'YourName',
@@ -116,7 +116,9 @@ export class Mgeko implements CloudflareBypassRequestProviding {
         refererFor: (url) =>
             url.includes('/jumbo/manga/?')
                 ? `${BASE}/jumbo/manga/`
-                : `${BASE}/`
+                : url.includes('/browse-comics/')
+                  ? `${BASE}/browse-comics/`
+                  : `${BASE}/`
     })
     private helper = new SourceHelper(BASE, this.requestManager)
 
@@ -323,12 +325,34 @@ export class Mgeko implements CloudflareBypassRequestProviding {
     private parseGenreTags(html: string): Tag[] {
         const tags: Tag[] = []
         const seen = new Set<string>()
+
+        // New /browse-comics/ genre buttons: <button data-genre="Action" ...>Action</button>
+        for (const btn of html.match(
+            /<button\b[^>]*data-genre=["'][^"']+["'][^>]*>[\s\S]*?<\/button>/gi
+        ) ?? []) {
+            const openTag = btn.slice(0, btn.indexOf('>') + 1)
+            const label = decodeEntities(
+                getAttr(openTag, 'data-genre') ||
+                    stripTags(
+                        btn
+                            .replace(/^<button\b[^>]*>/i, '')
+                            .replace(/<\/button>$/i, '')
+                    )
+            ).trim()
+            const id = label.toLowerCase()
+            if (label && label.length > 1 && !seen.has(id)) {
+                seen.add(id)
+                tags.push(App.createTag({ id, label }))
+            }
+        }
+
+        // Legacy / detail page links: genre_included=, include_genres=, or tags_include=
         for (const block of html.match(
-            /<a\b[^>]*(?:genre_included|tags_include)=[^>]*>[\s\S]*?<\/a>/gi
+            /<a\b[^>]*(?:include_genres|genre_included|tags_include)=[^>]*>[\s\S]*?<\/a>/gi
         ) ?? []) {
             const label = stripTags(
                 block.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '')
-            )
+            ).trim()
             const id = label.toLowerCase()
             if (label && label.length > 1 && !seen.has(id)) {
                 seen.add(id)
@@ -551,6 +575,62 @@ export class Mgeko implements CloudflareBypassRequestProviding {
         const results: PartialSourceManga[] = []
         const seen = new Set<string>()
 
+        // Primary: updated /browse-comics/ <article class="comic-card"> structure
+        for (const card of html.match(
+            /<article\b[^>]*class=["'][^"']*\bcomic-card\b[^"']*["'][^>]*>[\s\S]*?<\/article>/gi
+        ) ?? []) {
+            const bookLink = card.match(
+                /<a\b[^>]*class=["'][^"']*\bbook\b[^"']*["'][^>]*>/i
+            )?.[0] ?? card.match(
+                /<a\b[^>]*href=["'][^"']*\/manga\/[^"']*["'][^>]*>/i
+            )?.[0]
+            const slug = this.slugFromHref(getAttr(bookLink ?? '', 'href'))
+            if (!slug || seen.has(slug)) {
+                continue
+            }
+            seen.add(slug)
+
+            const titleSpan = stripTags(
+                card.match(
+                    /<span\b[^>]*class=["'][^"']*\bcomic-card__title\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i
+                )?.[1] ?? ''
+            )
+            const title =
+                decodeEntities(titleSpan) ||
+                decodeEntities(getAttr(bookLink ?? '', 'title'))
+            if (!title || title.length < 2) {
+                continue
+            }
+
+            const image = imageSrcFromTag(
+                BASE,
+                card.match(/<img\b[^>]*>/i)?.[0] ?? ''
+            )
+            const metaText = decodeEntities(
+                stripTags(
+                    card.match(
+                        /<span\b[^>]*class=["'][^"']*\bcomic-card__meta\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i
+                    )?.[1] ?? ''
+                )
+            ).replace(/\s+/g, ' ').trim()
+            const chMatch = metaText.match(/Ch\.?\s*([0-9]+(?:[.\-][0-9]+)?)/i)?.[1]
+            const subtitle = chMatch ? `Ch. ${chMatch}` : ''
+
+            results.push(
+                App.createPartialSourceManga({
+                    mangaId: slug,
+                    title,
+                    image,
+                    subtitle
+                })
+            )
+        }
+
+        if (results.length > 0) {
+            return results
+        }
+
+        // Legacy fallback
         for (const block of html.match(
             /<a\b[^>]*href=["'][^"']*\/manga\/[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
         ) ?? []) {
@@ -730,17 +810,24 @@ export class Mgeko implements CloudflareBypassRequestProviding {
         const html = await this.helper.fetchHtml(url)
 
         const pages: string[] = []
+        const seen = new Set<string>()
         for (const imgTag of html.match(/<img\b[^>]*>/gi) ?? []) {
+            // Skip comment reaction/attachment images (<img class="w-100s" ...>)
+            if (/\bclass=["'][^"']*\bw-100s\b[^"']*["']/i.test(imgTag)) {
+                continue
+            }
             const src = getAttr(imgTag, 'data-src') || getAttr(imgTag, 'src')
             if (
                 src &&
                 (src.includes('imgsrv') || src.includes('fastcdn')) &&
+                !src.includes('/avatar/') &&
                 !src.includes('placeholder') &&
                 !src.includes('loading') &&
                 !src.includes('.svg')
             ) {
                 const abs = imageSrcFromTag(BASE, `<img src="${src}">`)
-                if (abs) {
+                if (abs && !seen.has(abs)) {
+                    seen.add(abs)
                     pages.push(abs)
                 }
             }
@@ -784,19 +871,21 @@ export class Mgeko implements CloudflareBypassRequestProviding {
             .map((t) => encodeURIComponent(t.label || t.id))
             .join(',')
 
-        const params: string[] = []
+        const params: string[] = [
+            `page=${page}`,
+            'sort=popular_weekly',
+            'safe_mode=1'
+        ]
         if (search) {
-            params.push(`query=${search}`)
+            params.push(`q=${search}`)
         }
         if (genres) {
-            params.push(`genre_included=${genres}`)
-        }
-        if (page > 1) {
-            params.push(`results=${page}`)
+            params.push(`include_genres=${genres}`)
         }
 
-        const qs = params.length > 0 ? `?${params.join('&')}` : ''
-        const html = await this.helper.fetchHtml(`${BASE}/browse-comics/${qs}`)
+        const html = await this.helper.fetchHtml(
+            `${BASE}/browse-comics/?${params.join('&')}`
+        )
         const items = this.parseBrowseCards(html)
 
         return App.createPagedResults({

@@ -39,7 +39,7 @@ interface PageMetadata {
 }
 
 export const FreeAdultComixInfo: SourceInfo = {
-    version: '1.0.3',
+    version: '1.0.4',
     name: 'FreeAdultComix',
     description: 'Extension that pulls comics from freeadultcomix.com.',
     author: 'YourName',
@@ -62,11 +62,20 @@ export class FreeAdultComix implements CloudflareBypassRequestProviding {
     })
     private helper = new SourceHelper(BASE, this.requestManager)
 
+    private safeEncodeUrl(rawUrl: string): string {
+        const decoded = decodeEntities(rawUrl).trim()
+        try {
+            return encodeURI(decodeURI(decoded))
+        } catch {
+            return encodeURI(decoded)
+        }
+    }
+
     private postSlugFromHref(href: string): string {
         if (!href) {
             return ''
         }
-        const clean = href.split('?')[0]?.replace(/\/$/, '') ?? ''
+        const clean = href.split('?')[0]?.split('#')[0]?.replace(/\/$/, '') ?? ''
         const parts = clean
             .replace(/^https?:\/\/[^/]+/, '')
             .split('/')
@@ -82,7 +91,7 @@ export class FreeAdultComix implements CloudflareBypassRequestProviding {
         const tags: Tag[] = []
         const seen = new Set<string>()
         for (const block of html.match(
-            /<a\b[^>]*href="[^"]*\/(?:tag|category)\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+            /<a\b[^>]*href=["'][^"']*\/(?:tag|category)\/[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
         ) ?? []) {
             const openEnd = block.indexOf('>')
             const openTag =
@@ -115,7 +124,7 @@ export class FreeAdultComix implements CloudflareBypassRequestProviding {
         const seenOrder = new Set<string>()
 
         for (const block of html.match(
-            /<a\b[^>]*href="https?:\/\/(?:www\.)?freeadultcomix\.com\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+            /<a\b[^>]*href=["'](?:https?:\/\/(?:www\.)?freeadultcomix\.com)?\/[^"']+["'][^>]*>[\s\S]*?<\/a>/gi
         ) ?? []) {
             const openEnd = block.indexOf('>')
             const openTag =
@@ -146,6 +155,7 @@ export class FreeAdultComix implements CloudflareBypassRequestProviding {
                         )?.[1] ?? ''
                     ) ||
                         getAttr(openTag, 'title') ||
+                        getAttr(openTag, 'aria-label') ||
                         getAttr(
                             inner.match(/<img\b[^>]*>/i)?.[0] ?? '',
                             'alt'
@@ -206,8 +216,9 @@ export class FreeAdultComix implements CloudflareBypassRequestProviding {
         }
 
         const imgTag =
-            html.match(/<img\b[^>]*src="[^"]*wp-content\/uploads[^"]*"/i)?.[0] ??
-            ''
+            html.match(
+                /<img\b[^>]*(?:data-src|src)=["'][^"']*wp-content\/uploads[^"']*["'][^>]*>/i
+            )?.[0] ?? ''
         const image = imageSrcFromTag(BASE, imgTag)
 
         return App.createSourceManga({
@@ -258,7 +269,7 @@ export class FreeAdultComix implements CloudflareBypassRequestProviding {
         const pages: string[] = []
         const seen = new Set<string>()
         for (const url of html.match(
-            /https?:\/\/freeadultcomix\.com\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
+            /https?:\/\/(?:[a-z0-9-]+\.)?freeadultcomix\.com\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
         ) ?? []) {
             const base = decodeEntities(url).replace(
                 /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
@@ -266,7 +277,7 @@ export class FreeAdultComix implements CloudflareBypassRequestProviding {
             )
             if (!seen.has(base)) {
                 seen.add(base)
-                pages.push(encodeURI(base))
+                pages.push(this.safeEncodeUrl(base))
             }
         }
 

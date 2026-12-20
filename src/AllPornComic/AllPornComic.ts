@@ -77,7 +77,7 @@ interface PageMetadata {
 }
 
 export const AllPornComicInfo: SourceInfo = {
-    version: '1.1.2',
+    version: '1.1.3',
     name: 'AllPornComic',
     description: 'Extension that pulls comics from allporncomic.com.',
     author: 'YourName',
@@ -100,18 +100,20 @@ export class AllPornComic implements CloudflareBypassRequestProviding {
     })
     private helper = new SourceHelper(BASE, this.requestManager)
 
+    private safeEncodeUrl(rawUrl: string): string {
+        const decoded = decodeEntities(rawUrl).trim()
+        try {
+            return encodeURI(decodeURI(decoded))
+        } catch {
+            return encodeURI(decoded)
+        }
+    }
+
     private comicSlugFromHref(href: string): string {
         if (!href) {
             return ''
         }
-        const clean = href.split('?')[0]?.replace(/\/$/, '') ?? ''
-        const parts = clean
-            .replace(/^https?:\/\/[^/]+/, '')
-            .split('/')
-            .filter((x) => x.length > 0)
-        return parts.length === 2 && parts[0] === 'porncomic'
-            ? parts[1] ?? ''
-            : ''
+        return href.match(/\/porncomic\/([^/?#]+)\/?(?:[?#]|$)/i)?.[1] ?? ''
     }
 
     private parseGenreTags(html: string): Tag[] {
@@ -185,6 +187,7 @@ export class AllPornComic implements CloudflareBypassRequestProviding {
                         )?.[1] ?? ''
                     ) ||
                         getAttr(openTag, 'title') ||
+                        getAttr(openTag, 'aria-label') ||
                         stripTags(inner)
                 )
                 if (title && title.length >= 2) {
@@ -226,7 +229,7 @@ export class AllPornComic implements CloudflareBypassRequestProviding {
         const title =
             stripTags(
                 html.match(
-                    /<div[^>]*class="[^"]*post-title[^"]*"[^>]*>\s*<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i
+                    /<div[^>]*class=["'][^"']*post-title[^"']*["'][^>]*>\s*<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i
                 )?.[1] ??
                     html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ??
                     ''
@@ -235,7 +238,7 @@ export class AllPornComic implements CloudflareBypassRequestProviding {
         let desc = ''
         const summaryBlock =
             html.match(
-                /class="[^"]*summary__content[^"]*"[\s\S]{0,5000}?<\/div>/i
+                /class=["'][^"']*summary__content[^"']*["'][\s\S]{0,5000}?<\/div>/i
             )?.[0] ?? ''
         if (summaryBlock) {
             desc = stripTags(summaryBlock).slice(0, 1000)
@@ -252,7 +255,7 @@ export class AllPornComic implements CloudflareBypassRequestProviding {
 
         const coverBlock =
             html.match(
-                /<div[^>]*class="[^"]*summary_image[^"]*"[\s\S]{0,3000}?<\/div>/i
+                /<div[^>]*class=["'][^"']*summary_image[^"']*["'][\s\S]{0,3000}?<\/div>/i
             )?.[0] ?? ''
         const image = imageSrcFromTag(
             BASE,
@@ -391,7 +394,7 @@ export class AllPornComic implements CloudflareBypassRequestProviding {
             : `${BASE}${chapterId}/`
         let html = await this.helper.fetchHtml(url)
 
-        const relIdx = html.search(/class="[^"]*(?:related|recommend)[^"]*"/i)
+        const relIdx = html.search(/class=["'][^"']*(?:related|recommend)[^"']*["']/i)
         if (relIdx > 0) {
             html = html.slice(0, relIdx)
         }
@@ -414,7 +417,7 @@ export class AllPornComic implements CloudflareBypassRequestProviding {
             )
             if (!seen.has(base)) {
                 seen.add(base)
-                pages.push(encodeURI(base))
+                pages.push(this.safeEncodeUrl(base))
             }
         }
 

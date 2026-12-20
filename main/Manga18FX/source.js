@@ -950,7 +950,7 @@ var _Sources = (() => {
   // src/Manga18FX/Manga18FX.ts
   var BASE = "https://manga18fx.com";
   var Manga18FXInfo = {
-    version: "1.1.0",
+    version: "1.1.1",
     name: "Manga18FX",
     description: "Extension that pulls manga from manga18fx.com.",
     author: "YourName",
@@ -970,13 +970,19 @@ var _Sources = (() => {
       });
       this.helper = new SourceHelper(BASE, this.requestManager);
     }
+    safeEncodeUrl(rawUrl) {
+      const decoded = decodeEntities(rawUrl).trim();
+      try {
+        return encodeURI(decodeURI(decoded));
+      } catch {
+        return encodeURI(decoded);
+      }
+    }
     slugFromHref(href) {
       if (!href) {
         return "";
       }
-      const clean = href.split("?")[0]?.replace(/\/$/, "") ?? "";
-      const parts = clean.split("/").filter((x) => x.length > 0);
-      return parts.length === 2 && parts[0] === "manga" ? parts[1] ?? "" : "";
+      return href.match(/\/manga\/([^/?#]+)\/?(?:[?#]|$)/i)?.[1] ?? "";
     }
     chapterHrefToId(href) {
       return href.replace(/^https?:\/\/[^/]+/, "").split("?")[0].replace(/\/$/, "");
@@ -993,9 +999,11 @@ var _Sources = (() => {
         const href = getAttr(openTag, "href");
         const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
         if (href.includes("/chapter-")) {
-          const parts = href.split("?")[0].replace(/\/$/, "").split("/").filter((x) => x.length > 0);
-          const slug2 = parts.length >= 3 && parts[0] === "manga" ? parts[1] ?? "" : "";
-          const num = href.match(/chapter-([0-9.]+)/i)?.[1];
+          const chMatch = href.match(
+            /\/manga\/([^/?#]+)\/chapter-([0-9.]+)/i
+          );
+          const slug2 = chMatch?.[1] ?? "";
+          const num = chMatch?.[2] ?? "";
           if (slug2 && !subtitles[slug2]) {
             subtitles[slug2] = num ? `Ch. ${num}` : "";
           }
@@ -1006,7 +1014,7 @@ var _Sources = (() => {
           continue;
         }
         if (!titles[slug]) {
-          const title = getAttr(openTag, "title") || stripTags(inner);
+          const title = getAttr(openTag, "title") || getAttr(openTag, "aria-label") || stripTags(inner);
           if (title && title.length >= 2 && !title.toLowerCase().startsWith("read ") && title !== "18+") {
             titles[slug] = title;
           }
@@ -1052,13 +1060,13 @@ var _Sources = (() => {
         )
       ).filter((x) => x.length > 0).join(", ");
       const author = extractList(
-        /<a\b[^>]*\/manga-author\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*\/manga-author\/[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
       );
       const artist = extractList(
-        /<a\b[^>]*\/manga-artist\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*\/manga-artist\/[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
       );
       const genreBlock = html.match(
-        /<div[^>]*class="[^"]*genres-content[^"]*"[\s\S]*?<\/div>/i
+        /<div[^>]*class=["'][^"']*genres-content[^"']*["'][\s\S]*?<\/div>/i
       )?.[0] ?? "";
       const tags = [];
       const seenGenres = /* @__PURE__ */ new Set();
@@ -1086,7 +1094,7 @@ var _Sources = (() => {
           }
         }
       }
-      const coverTag = html.match(/<img\b[^>]*class="[^"]*img-loading[^"]*"[^>]*>/i)?.[0] ?? "";
+      const coverTag = html.match(/<img\b[^>]*class=["'][^"']*img-loading[^"']*["'][^>]*>/i)?.[0] ?? "";
       const image = imageSrcFromTag(BASE, coverTag);
       const rawStatus = stripTags(
         html.match(
@@ -1155,10 +1163,15 @@ var _Sources = (() => {
       const url = chapterId.startsWith("http") ? chapterId : `${BASE}${chapterId}`;
       const html = await this.helper.fetchHtml(url);
       const pages = [];
+      const seen = /* @__PURE__ */ new Set();
       for (const imgTag of html.match(/<img\b[^>]*>/gi) ?? []) {
         const src = getAttr(imgTag, "data-src") || getAttr(imgTag, "src");
-        if (src && !src.includes("search-loading") && (src.includes(".manga18fx.com") || src.includes("/online/"))) {
-          pages.push(encodeURI(decodeEntities(src)));
+        if (src && !src.includes("search-loading") && !src.includes("placeholder") && !src.includes(".svg") && (src.includes(".manga18fx.com") || src.includes("/online/"))) {
+          const abs = this.safeEncodeUrl(src);
+          if (!seen.has(abs)) {
+            seen.add(abs);
+            pages.push(abs);
+          }
         }
       }
       if (pages.length === 0) {
@@ -1173,7 +1186,7 @@ var _Sources = (() => {
       const tags = [];
       const seen = /* @__PURE__ */ new Set();
       for (const block of html.match(
-        /<a\b[^>]*\/manga-genre\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*\/manga-genre\/[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;

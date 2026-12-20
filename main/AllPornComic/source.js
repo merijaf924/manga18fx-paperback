@@ -994,7 +994,7 @@ var _Sources = (() => {
     ["porncomic-genre/yuri", "Yuri"]
   ];
   var AllPornComicInfo = {
-    version: "1.1.2",
+    version: "1.1.3",
     name: "AllPornComic",
     description: "Extension that pulls comics from allporncomic.com.",
     author: "YourName",
@@ -1014,13 +1014,19 @@ var _Sources = (() => {
       });
       this.helper = new SourceHelper(BASE, this.requestManager);
     }
+    safeEncodeUrl(rawUrl) {
+      const decoded = decodeEntities(rawUrl).trim();
+      try {
+        return encodeURI(decodeURI(decoded));
+      } catch {
+        return encodeURI(decoded);
+      }
+    }
     comicSlugFromHref(href) {
       if (!href) {
         return "";
       }
-      const clean = href.split("?")[0]?.replace(/\/$/, "") ?? "";
-      const parts = clean.replace(/^https?:\/\/[^/]+/, "").split("/").filter((x) => x.length > 0);
-      return parts.length === 2 && parts[0] === "porncomic" ? parts[1] ?? "" : "";
+      return href.match(/\/porncomic\/([^/?#]+)\/?(?:[?#]|$)/i)?.[1] ?? "";
     }
     parseGenreTags(html) {
       const tags = [];
@@ -1075,7 +1081,7 @@ var _Sources = (() => {
               inner.match(
                 /<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i
               )?.[1] ?? ""
-            ) || getAttr(openTag, "title") || stripTags(inner)
+            ) || getAttr(openTag, "title") || getAttr(openTag, "aria-label") || stripTags(inner)
           );
           if (title && title.length >= 2) {
             titles[slug] = title;
@@ -1110,12 +1116,12 @@ var _Sources = (() => {
       const html = await this.helper.fetchHtml(`${BASE}${PATH}/${mangaId}/`);
       const title = stripTags(
         html.match(
-          /<div[^>]*class="[^"]*post-title[^"]*"[^>]*>\s*<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i
+          /<div[^>]*class=["'][^"']*post-title[^"']*["'][^>]*>\s*<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i
         )?.[1] ?? html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? ""
       ) || mangaId;
       let desc = "";
       const summaryBlock = html.match(
-        /class="[^"]*summary__content[^"]*"[\s\S]{0,5000}?<\/div>/i
+        /class=["'][^"']*summary__content[^"']*["'][\s\S]{0,5000}?<\/div>/i
       )?.[0] ?? "";
       if (summaryBlock) {
         desc = stripTags(summaryBlock).slice(0, 1e3);
@@ -1130,7 +1136,7 @@ var _Sources = (() => {
         }
       }
       const coverBlock = html.match(
-        /<div[^>]*class="[^"]*summary_image[^"]*"[\s\S]{0,3000}?<\/div>/i
+        /<div[^>]*class=["'][^"']*summary_image[^"']*["'][\s\S]{0,3000}?<\/div>/i
       )?.[0] ?? "";
       const image = imageSrcFromTag(
         BASE,
@@ -1227,7 +1233,7 @@ var _Sources = (() => {
     async getChapterDetails(mangaId, chapterId) {
       const url = chapterId.startsWith("http") ? chapterId : `${BASE}${chapterId}/`;
       let html = await this.helper.fetchHtml(url);
-      const relIdx = html.search(/class="[^"]*(?:related|recommend)[^"]*"/i);
+      const relIdx = html.search(/class=["'][^"']*(?:related|recommend)[^"']*["']/i);
       if (relIdx > 0) {
         html = html.slice(0, relIdx);
       }
@@ -1245,7 +1251,7 @@ var _Sources = (() => {
         );
         if (!seen.has(base)) {
           seen.add(base);
-          pages.push(encodeURI(base));
+          pages.push(this.safeEncodeUrl(base));
         }
       }
       if (pages.length === 0) {

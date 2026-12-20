@@ -969,7 +969,7 @@ var _Sources = (() => {
     "cdn-cgi"
   ]);
   var FreeAdultComixInfo = {
-    version: "1.0.3",
+    version: "1.0.4",
     name: "FreeAdultComix",
     description: "Extension that pulls comics from freeadultcomix.com.",
     author: "YourName",
@@ -989,11 +989,19 @@ var _Sources = (() => {
       });
       this.helper = new SourceHelper(BASE, this.requestManager);
     }
+    safeEncodeUrl(rawUrl) {
+      const decoded = decodeEntities(rawUrl).trim();
+      try {
+        return encodeURI(decodeURI(decoded));
+      } catch {
+        return encodeURI(decoded);
+      }
+    }
     postSlugFromHref(href) {
       if (!href) {
         return "";
       }
-      const clean = href.split("?")[0]?.replace(/\/$/, "") ?? "";
+      const clean = href.split("?")[0]?.split("#")[0]?.replace(/\/$/, "") ?? "";
       const parts = clean.replace(/^https?:\/\/[^/]+/, "").split("/").filter((x) => x.length > 0);
       if (parts.length !== 1) {
         return "";
@@ -1005,7 +1013,7 @@ var _Sources = (() => {
       const tags = [];
       const seen = /* @__PURE__ */ new Set();
       for (const block of html.match(
-        /<a\b[^>]*href="[^"]*\/(?:tag|category)\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*href=["'][^"']*\/(?:tag|category)\/[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
@@ -1026,7 +1034,7 @@ var _Sources = (() => {
       const order = [];
       const seenOrder = /* @__PURE__ */ new Set();
       for (const block of html.match(
-        /<a\b[^>]*href="https?:\/\/(?:www\.)?freeadultcomix\.com\/[^"]*"[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*href=["'](?:https?:\/\/(?:www\.)?freeadultcomix\.com)?\/[^"']+["'][^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
@@ -1050,7 +1058,7 @@ var _Sources = (() => {
               inner.match(
                 /<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i
               )?.[1] ?? ""
-            ) || getAttr(openTag, "title") || getAttr(
+            ) || getAttr(openTag, "title") || getAttr(openTag, "aria-label") || getAttr(
               inner.match(/<img\b[^>]*>/i)?.[0] ?? "",
               "alt"
             )
@@ -1099,7 +1107,9 @@ var _Sources = (() => {
           break;
         }
       }
-      const imgTag = html.match(/<img\b[^>]*src="[^"]*wp-content\/uploads[^"]*"/i)?.[0] ?? "";
+      const imgTag = html.match(
+        /<img\b[^>]*(?:data-src|src)=["'][^"']*wp-content\/uploads[^"']*["'][^>]*>/i
+      )?.[0] ?? "";
       const image = imageSrcFromTag(BASE, imgTag);
       return App.createSourceManga({
         id: mangaId,
@@ -1143,7 +1153,7 @@ var _Sources = (() => {
       const pages = [];
       const seen = /* @__PURE__ */ new Set();
       for (const url of html.match(
-        /https?:\/\/freeadultcomix\.com\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
+        /https?:\/\/(?:[a-z0-9-]+\.)?freeadultcomix\.com\/wp-content\/uploads\/[^"'\s)]+\.(?:webp|jpe?g|png|gif)/gi
       ) ?? []) {
         const base = decodeEntities(url).replace(
           /-\d+x\d+(?=\.(?:webp|jpe?g|png|gif))/i,
@@ -1151,7 +1161,7 @@ var _Sources = (() => {
         );
         if (!seen.has(base)) {
           seen.add(base);
-          pages.push(encodeURI(base));
+          pages.push(this.safeEncodeUrl(base));
         }
       }
       if (pages.length === 0) {

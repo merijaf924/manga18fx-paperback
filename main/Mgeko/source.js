@@ -990,7 +990,7 @@ var _Sources = (() => {
     ["yuri", "Yuri"]
   ];
   var MgekoInfo = {
-    version: "1.2.5",
+    version: "1.2.6",
     name: "Mgeko",
     description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
@@ -1025,35 +1025,28 @@ var _Sources = (() => {
       }
       let seconds = 0;
       const hour = 3600;
-      const re = /(\d+)\s*(second|minute|hour|day|week|month|year)s?/gi;
+      const re = /(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?|mo|s|m|h|d|w|y)\b/gi;
       let m;
       while ((m = re.exec(text)) !== null) {
         const n = Number(m[1]);
         if (Number.isNaN(n)) {
           continue;
         }
-        switch (m[2].toLowerCase()) {
-          case "second":
-            seconds += n;
-            break;
-          case "minute":
-            seconds += n * 60;
-            break;
-          case "hour":
-            seconds += n * hour;
-            break;
-          case "day":
-            seconds += n * 24 * hour;
-            break;
-          case "week":
-            seconds += n * 168 * hour;
-            break;
-          case "month":
-            seconds += n * 730 * hour;
-            break;
-          case "year":
-            seconds += n * 8766 * hour;
-            break;
+        const unit = m[2].toLowerCase();
+        if (unit === "s" || unit.startsWith("sec")) {
+          seconds += n;
+        } else if (unit === "mo" || unit.startsWith("mon") || unit === "mos") {
+          seconds += n * 730 * hour;
+        } else if (unit === "m" || unit.startsWith("min")) {
+          seconds += n * 60;
+        } else if (unit === "h" || unit.startsWith("hr") || unit.startsWith("hour")) {
+          seconds += n * hour;
+        } else if (unit === "d" || unit.startsWith("day")) {
+          seconds += n * 24 * hour;
+        } else if (unit === "w" || unit.startsWith("wk") || unit.startsWith("week")) {
+          seconds += n * 168 * hour;
+        } else if (unit === "y" || unit.startsWith("yr") || unit.startsWith("year")) {
+          seconds += n * 8766 * hour;
         }
       }
       return seconds;
@@ -1107,8 +1100,17 @@ var _Sources = (() => {
           return this.secondsToShortAge(s);
         }
       }
+      const ago = stripped.match(
+        /((?:\d+\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?|mo|s|m|h|d|w|y)[\s,]*)+)\s+ago\b/i
+      )?.[1];
+      if (ago) {
+        const s = this.relativeTimeToSeconds(ago);
+        if (s > 0) {
+          return this.secondsToShortAge(s);
+        }
+      }
       const bare = stripped.match(
-        /(?:^|\s)[0-9.\-]+[-\w]*\s+((?:\d+\s*(?:second|minute|hour|day|week|month|year)s?[\s,]*)+)/i
+        /(?:^|\s)[0-9.\-]+[-\w]*\s+((?:\d+\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?|mo|s|m|h|d|w|y)\b[\s,]*)+)/i
       )?.[1];
       if (bare) {
         const s = this.relativeTimeToSeconds(bare);
@@ -1196,7 +1198,11 @@ var _Sources = (() => {
       if (heading) {
         return decodeEntities(stripTags(heading));
       }
-      return decodeEntities(getAttr(openTag, "title"));
+      const attrTitle = decodeEntities(getAttr(openTag, "title"));
+      if (attrTitle) {
+        return attrTitle;
+      }
+      return "";
     }
     parseGenreTags(html) {
       const tags = [];
@@ -1229,7 +1235,12 @@ var _Sources = (() => {
         }
         const inner = block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "");
         const text = stripTags(inner);
-        if (!/Added\s+/i.test(text)) {
+        const hasAddedPrefix = /Added\s+/i.test(text);
+        const agoText = text.match(
+          /((?:\d+\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?|mo|s|m|h|d|w|y)[\s,]*)+)\s+ago\b/i
+        )?.[1];
+        const hasChapter = /\bChapter\s+[0-9]/i.test(text);
+        if (!hasAddedPrefix && !(hasChapter && agoText)) {
           continue;
         }
         seen.add(slug);
@@ -1237,10 +1248,10 @@ var _Sources = (() => {
         if (!title || title.length < 2) {
           continue;
         }
-        const num = text.match(/Chapter\s+([0-9]+(?:\.[0-9]+)?)(?:[-\s])/i)?.[1] ?? inner.match(/chapter-([0-9]+(?:\.[0-9]+)?)/i)?.[1] ?? "";
-        const addedText = text.match(
-          /Added\s+([\d\s,]+(?:minutes?|hours?|days?|weeks?|months?|years?)[\s\S]*)/i
-        )?.[1];
+        const num = text.match(/Chapter\s+([0-9]+(?:[.\-][0-9]+)?)(?=[\s\-]|$)/i)?.[1] ?? inner.match(/chapter-([0-9]+(?:[.\-][0-9]+)?)/i)?.[1] ?? "";
+        const addedText = hasAddedPrefix ? text.match(
+          /Added\s+([\d\s,]+(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?|mo|s|m|h|d|w|y)[\s\S]*)/i
+        )?.[1] : agoText;
         const secondsAgo = addedText ? this.relativeTimeToSeconds(addedText) : 0;
         const age = secondsAgo > 0 ? this.secondsToShortAge(secondsAgo) : "";
         const image = imageSrcFromTag(
@@ -1369,8 +1380,8 @@ var _Sources = (() => {
         const openEnd = block.indexOf(">");
         const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
         const href = getAttr(openTag, "href");
-        const num = href.match(/chapter-([0-9]+(?:\.[0-9]+)?)/i)?.[1] ?? "";
-        if (!href || !num) {
+        const rawNum = href.match(/chapter-([0-9]+(?:[.\-][0-9]+)?)(?=-eng|\b|\/)/i)?.[1] ?? href.match(/chapter-([0-9]+(?:\.[0-9]+)?)/i)?.[1] ?? "";
+        if (!href || !rawNum) {
           continue;
         }
         const id = href.split("?")[0].replace(/\/$/, "");
@@ -1381,7 +1392,7 @@ var _Sources = (() => {
         chapters.push({
           id,
           langCode: "en",
-          chapNum: Number(num) || 0,
+          chapNum: Number(rawNum.replace("-", ".")) || 0,
           name: this.extractChapterAge(block),
           time: 0,
           sortingIndex,

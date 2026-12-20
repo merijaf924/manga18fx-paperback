@@ -949,6 +949,7 @@ var _Sources = (() => {
 
   // src/Mgeko/Mgeko.ts
   var BASE = "https://www.mgeko.cc";
+  var UPDATES_PAGE_SIZE = 50;
   var FALLBACK_GENRES = [
     ["action", "Action"],
     ["adult", "Adult"],
@@ -990,7 +991,7 @@ var _Sources = (() => {
     ["yuri", "Yuri"]
   ];
   var MgekoInfo = {
-    version: "1.2.6",
+    version: "1.2.7",
     name: "Mgeko",
     description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
@@ -1015,9 +1016,7 @@ var _Sources = (() => {
       if (!href) {
         return "";
       }
-      const clean = href.split("?")[0]?.replace(/\/$/, "") ?? "";
-      const parts = clean.split("/").filter((x) => x.length > 0);
-      return parts.length === 2 && parts[0] === "manga" ? parts[1] ?? "" : "";
+      return href.match(/\/manga\/([^/?#]+)\/?(?:[?#]|$)/i)?.[1] ?? "";
     }
     relativeTimeToSeconds(text) {
       if (!text) {
@@ -1221,7 +1220,106 @@ var _Sources = (() => {
       }
       return tags;
     }
+    parseUpdatesJson(html) {
+      const match = html.match(
+        /<script\b[^>]*id=["']updates-data["'][^>]*>([\s\S]*?)<\/script>/i
+      );
+      if (!match?.[1]) {
+        return [];
+      }
+      let payload;
+      try {
+        payload = JSON.parse(match[1]);
+      } catch {
+        return [];
+      }
+      const results = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const item of payload.books ?? []) {
+        const slug = (item.slug ?? "").trim();
+        const title = decodeEntities((item.title ?? "").trim());
+        if (!slug || !title || seen.has(slug)) {
+          continue;
+        }
+        seen.add(slug);
+        const rawCover = (item.cover ?? "").trim();
+        const image = rawCover ? rawCover.startsWith("http") ? rawCover : imageSrcFromTag(BASE, `<img src="${rawCover}">`) : "";
+        const ch = item.ch !== void 0 && item.ch !== null ? String(item.ch).trim() : "";
+        const secondsAgo = item.when ? this.relativeTimeToSeconds(item.when) : 0;
+        const age = secondsAgo > 0 ? this.secondsToShortAge(secondsAgo) : item.when ? `${item.when} ago` : "";
+        const subtitle = [ch ? `Ch. ${ch}` : "", age].filter((x) => x.length > 0).join(" \xB7 ");
+        results.push(
+          App.createPartialSourceManga({
+            mangaId: slug,
+            title,
+            image,
+            subtitle
+          })
+        );
+      }
+      return results;
+    }
+    parseEntryCards(html) {
+      const results = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const article of html.match(
+        /<article\b[^>]*class=["'][^"']*\bentry\b[^"']*["'][^>]*>[\s\S]*?<\/article>/gi
+      ) ?? []) {
+        const bookLink = article.match(
+          /<a\b[^>]*class=["'][^"']*\bbookname\b[^"']*["'][^>]*>([\s\S]*?)<\/a>/i
+        );
+        const posterLink = article.match(
+          /<a\b[^>]*href=["'][^"']*\/manga\/[^"']*["'][^>]*>/i
+        )?.[0];
+        const bookOpenTag = bookLink?.[0].slice(0, bookLink[0].indexOf(">") + 1) ?? "";
+        const href = getAttr(bookOpenTag, "href") || getAttr(posterLink ?? "", "href");
+        const slug = this.slugFromHref(href);
+        if (!slug || seen.has(slug)) {
+          continue;
+        }
+        seen.add(slug);
+        const title = decodeEntities(getAttr(bookOpenTag, "title")) || decodeEntities(stripTags(bookLink?.[1] ?? ""));
+        if (!title || title.length < 2) {
+          continue;
+        }
+        const image = imageSrcFromTag(
+          BASE,
+          article.match(/<img\b[^>]*>/i)?.[0] ?? ""
+        );
+        const chText = stripTags(
+          article.match(
+            /<a\b[^>]*class=["'][^"']*\bread\b[^"']*["'][^>]*>([\s\S]*?)<\/a>/i
+          )?.[1] ?? ""
+        );
+        const num = chText.match(/Chapter\s+([0-9]+(?:[.\-][0-9]+)?)/i)?.[1] ?? "";
+        const ageText = stripTags(
+          article.match(
+            /<span\b[^>]*class=["'][^"']*\bage\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i
+          )?.[1] ?? ""
+        );
+        const secondsAgo = this.relativeTimeToSeconds(ageText);
+        const age = secondsAgo > 0 ? this.secondsToShortAge(secondsAgo) : ageText;
+        const subtitle = [num ? `Ch. ${num}` : "", age].filter((x) => x.length > 0).join(" \xB7 ");
+        results.push(
+          App.createPartialSourceManga({
+            mangaId: slug,
+            title,
+            image,
+            subtitle
+          })
+        );
+      }
+      return results;
+    }
     parseUpdateCards(html) {
+      const fromJson = this.parseUpdatesJson(html);
+      if (fromJson.length > 0) {
+        return fromJson;
+      }
+      const fromEntries = this.parseEntryCards(html);
+      if (fromEntries.length > 0) {
+        return fromEntries;
+      }
       const results = [];
       const seen = /* @__PURE__ */ new Set();
       for (const block of html.match(
@@ -1478,7 +1576,7 @@ var _Sources = (() => {
       });
       sectionCallback(section);
       const html = await this.helper.fetchHtml(`${BASE}/jumbo/manga/`);
-      section.items = this.parseUpdateCards(html);
+      section.items = this.parseUpdateCards(html).slice(0, UPDATES_PAGE_SIZE);
       sectionCallback(section);
     }
     async getViewMoreItems(homepageSectionId, metadata) {
@@ -1486,9 +1584,19 @@ var _Sources = (() => {
         throw new Error(`Invalid homepageSectionId: ${homepageSectionId}`);
       }
       const page = metadata?.page ?? 1;
+      const html = await this.helper.fetchHtml(`${BASE}/jumbo/manga/`);
+      const allFromJson = this.parseUpdatesJson(html);
+      if (allFromJson.length > 0) {
+        const start = (page - 1) * UPDATES_PAGE_SIZE;
+        const items2 = allFromJson.slice(start, start + UPDATES_PAGE_SIZE);
+        return App.createPagedResults({
+          results: items2,
+          metadata: start + UPDATES_PAGE_SIZE < allFromJson.length ? { page: page + 1 } : void 0
+        });
+      }
       const url = page === 1 ? `${BASE}/jumbo/manga/` : `${BASE}/jumbo/manga/?results=${page}&filter=All`;
-      const html = await this.helper.fetchHtml(url);
-      const items = this.parseUpdateCards(html);
+      const fallbackHtml = page === 1 ? html : await this.helper.fetchHtml(url);
+      const items = this.parseUpdateCards(fallbackHtml);
       return App.createPagedResults({
         results: items,
         metadata: items.length > 0 && page < 10 ? { page: page + 1 } : void 0

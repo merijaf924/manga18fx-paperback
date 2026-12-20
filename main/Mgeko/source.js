@@ -991,7 +991,7 @@ var _Sources = (() => {
     ["yuri", "Yuri"]
   ];
   var MgekoInfo = {
-    version: "1.2.7",
+    version: "1.2.9",
     name: "Mgeko",
     description: "Extension that pulls manga from mgeko.cc.",
     author: "YourName",
@@ -1008,7 +1008,7 @@ var _Sources = (() => {
       this.requestManager = getSourceRequestManager(BASE, {
         requestsPerSecond: 2,
         stateManager: this.stateManager,
-        refererFor: (url) => url.includes("/jumbo/manga/?") ? `${BASE}/jumbo/manga/` : `${BASE}/`
+        refererFor: (url) => url.includes("/jumbo/manga/?") ? `${BASE}/jumbo/manga/` : url.includes("/browse-comics/") ? `${BASE}/browse-comics/` : `${BASE}/`
       });
       this.helper = new SourceHelper(BASE, this.requestManager);
     }
@@ -1206,12 +1206,27 @@ var _Sources = (() => {
     parseGenreTags(html) {
       const tags = [];
       const seen = /* @__PURE__ */ new Set();
+      for (const btn of html.match(
+        /<button\b[^>]*data-genre=["'][^"']+["'][^>]*>[\s\S]*?<\/button>/gi
+      ) ?? []) {
+        const openTag = btn.slice(0, btn.indexOf(">") + 1);
+        const label = decodeEntities(
+          getAttr(openTag, "data-genre") || stripTags(
+            btn.replace(/^<button\b[^>]*>/i, "").replace(/<\/button>$/i, "")
+          )
+        ).trim();
+        const id = label.toLowerCase();
+        if (label && label.length > 1 && !seen.has(id)) {
+          seen.add(id);
+          tags.push(App.createTag({ id, label }));
+        }
+      }
       for (const block of html.match(
-        /<a\b[^>]*(?:genre_included|tags_include)=[^>]*>[\s\S]*?<\/a>/gi
+        /<a\b[^>]*(?:include_genres|genre_included|tags_include)=[^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
         const label = stripTags(
           block.replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, "")
-        );
+        ).trim();
         const id = label.toLowerCase();
         if (label && label.length > 1 && !seen.has(id)) {
           seen.add(id);
@@ -1371,6 +1386,53 @@ var _Sources = (() => {
     parseBrowseCards(html) {
       const results = [];
       const seen = /* @__PURE__ */ new Set();
+      for (const card of html.match(
+        /<article\b[^>]*class=["'][^"']*\bcomic-card\b[^"']*["'][^>]*>[\s\S]*?<\/article>/gi
+      ) ?? []) {
+        const bookLink = card.match(
+          /<a\b[^>]*class=["'][^"']*\bbook\b[^"']*["'][^>]*>/i
+        )?.[0] ?? card.match(
+          /<a\b[^>]*href=["'][^"']*\/manga\/[^"']*["'][^>]*>/i
+        )?.[0];
+        const slug = this.slugFromHref(getAttr(bookLink ?? "", "href"));
+        if (!slug || seen.has(slug)) {
+          continue;
+        }
+        seen.add(slug);
+        const titleSpan = stripTags(
+          card.match(
+            /<span\b[^>]*class=["'][^"']*\bcomic-card__title\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i
+          )?.[1] ?? ""
+        );
+        const title = decodeEntities(titleSpan) || decodeEntities(getAttr(bookLink ?? "", "title"));
+        if (!title || title.length < 2) {
+          continue;
+        }
+        const image = imageSrcFromTag(
+          BASE,
+          card.match(/<img\b[^>]*>/i)?.[0] ?? ""
+        );
+        const metaText = decodeEntities(
+          stripTags(
+            card.match(
+              /<span\b[^>]*class=["'][^"']*\bcomic-card__meta\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i
+            )?.[1] ?? ""
+          )
+        ).replace(/\s+/g, " ").trim();
+        const chMatch = metaText.match(/Ch\.?\s*([0-9]+(?:[.\-][0-9]+)?)/i)?.[1];
+        const subtitle = chMatch ? `Ch. ${chMatch}` : "";
+        results.push(
+          App.createPartialSourceManga({
+            mangaId: slug,
+            title,
+            image,
+            subtitle
+          })
+        );
+      }
+      if (results.length > 0) {
+        return results;
+      }
       for (const block of html.match(
         /<a\b[^>]*href=["'][^"']*\/manga\/[^"']*["'][^>]*>[\s\S]*?<\/a>/gi
       ) ?? []) {
@@ -1511,11 +1573,16 @@ var _Sources = (() => {
       const url = chapterId.startsWith("http") ? chapterId : `${BASE}${chapterId}/`;
       const html = await this.helper.fetchHtml(url);
       const pages = [];
+      const seen = /* @__PURE__ */ new Set();
       for (const imgTag of html.match(/<img\b[^>]*>/gi) ?? []) {
+        if (/\bclass=["'][^"']*\bw-100s\b[^"']*["']/i.test(imgTag)) {
+          continue;
+        }
         const src = getAttr(imgTag, "data-src") || getAttr(imgTag, "src");
-        if (src && (src.includes("imgsrv") || src.includes("fastcdn")) && !src.includes("placeholder") && !src.includes("loading") && !src.includes(".svg")) {
+        if (src && (src.includes("imgsrv") || src.includes("fastcdn")) && !src.includes("/avatar/") && !src.includes("placeholder") && !src.includes("loading") && !src.includes(".svg")) {
           const abs = imageSrcFromTag(BASE, `<img src="${src}">`);
-          if (abs) {
+          if (abs && !seen.has(abs)) {
+            seen.add(abs);
             pages.push(abs);
           }
         }
@@ -1549,18 +1616,20 @@ var _Sources = (() => {
       const page = metadata?.page ?? 1;
       const search = encodeURIComponent((query?.title ?? "").trim());
       const genres = (query?.includedTags ?? []).map((t) => encodeURIComponent(t.label || t.id)).join(",");
-      const params = [];
+      const params = [
+        `page=${page}`,
+        "sort=popular_weekly",
+        "safe_mode=1"
+      ];
       if (search) {
-        params.push(`query=${search}`);
+        params.push(`q=${search}`);
       }
       if (genres) {
-        params.push(`genre_included=${genres}`);
+        params.push(`include_genres=${genres}`);
       }
-      if (page > 1) {
-        params.push(`results=${page}`);
-      }
-      const qs = params.length > 0 ? `?${params.join("&")}` : "";
-      const html = await this.helper.fetchHtml(`${BASE}/browse-comics/${qs}`);
+      const html = await this.helper.fetchHtml(
+        `${BASE}/browse-comics/?${params.join("&")}`
+      );
       const items = this.parseBrowseCards(html);
       return App.createPagedResults({
         results: items,
